@@ -672,6 +672,54 @@ function TasksTab({
   )
 }
 
+type Node = { name: string; path: string; file?: any; children: Map<string, Node> }
+
+// Pastas fechadas por padrão; pacotes BP e RP aparecem identificados
+function FileTree({ files, onDelete }: { files: any[]; onDelete: (id: number) => void }) {
+  const [open, setOpen] = useState<Record<string, boolean>>({})
+  const root: Node = { name: '', path: '', children: new Map() }
+  for (const file of files) {
+    let node = root
+    for (const part of String(file.path || file.name).split('/').filter(Boolean)) {
+      if (!node.children.has(part)) node.children.set(part, { name: part, path: node.path + '/' + part, children: new Map() })
+      node = node.children.get(part)!
+    }
+    node.file = file
+  }
+  const rows = (node: Node, depth: number): JSX.Element[] =>
+    Array.from(node.children.values())
+      .sort((a, b) => Number(!a.children.size) - Number(!b.children.size) || a.name.localeCompare(b.name))
+      .flatMap((item) => {
+        const folder = item.children.size > 0
+        const kind = item.children.get('manifest.json')?.file?.kind
+        const label = kind ? `${kind} · ${item.name}` : item.name
+        const row = (
+          <div key={item.path} className="flex items-center gap-2 p-2 rounded-lg hover:bg-dark-800" style={{ paddingLeft: 8 + depth * 16 }}>
+            <button
+              type="button"
+              className="flex-1 min-w-0 text-left text-sm text-dark-200 truncate"
+              onClick={() => folder && setOpen((o) => ({ ...o, [item.path]: !o[item.path] }))}
+            >
+              {folder ? (open[item.path] ? '📂 ' : '📁 ') : '📄 '}
+              {label}
+            </button>
+            {item.file && (
+              <>
+                <button aria-label="Baixar arquivo" onClick={() => (window as any).__download(item.file.id)} className="text-dark-500 hover:text-white p-1">
+                  ⬇
+                </button>
+                <button aria-label="Excluir arquivo" onClick={() => onDelete(item.file.id)} className="text-dark-500 hover:text-red-400 p-1">
+                  <Trash2 className="w-4 h-4" />
+                </button>
+              </>
+            )}
+          </div>
+        )
+        return folder && open[item.path] ? [row, ...rows(item, depth + 1)] : [row]
+      })
+  return <div>{rows(root, 0)}</div>
+}
+
 function FilesTab({
   projectId,
   files,
@@ -767,42 +815,7 @@ function FilesTab({
             <p>Nenhum arquivo ainda</p>
           </div>
         ) : (
-          files.map((file: any) => (
-            <div
-              key={file.id}
-              className="flex items-center justify-between p-2 rounded-lg hover:bg-dark-800 cursor-pointer"
-            >
-              <div className="flex items-center gap-3">
-                {file.is_directory ? (
-                  <div className="w-6 h-6 text-dark-400">
-                    <svg className="w-full h-full" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M3 7v10a2 2 0 002 2h14a2 2 0 002-2V9a2 2 0 00-2-2h-6l-2-2H5a2 2 0 00-2 2z" />
-                    </svg>
-                  </div>
-                ) : (
-                  <div className="w-6 h-6 text-dark-400">
-                    <File className="w-full h-full" />
-                  </div>
-                )}
-                <span className={cn('text-sm', file.is_directory ? 'text-dark-300' : 'text-dark-200')}>
-                  {file.name}
-                </span>
-                <span className="text-xs text-dark-600">{file.mime_type}</span>
-                <Badge variant="secondary" className="text-[10px] ml-2">
-                  {file.is_directory ? 'Pasta' : 'Arquivo'}
-                </Badge>
-              </div>
-              <button aria-label="Baixar arquivo" onClick={() => (window as any).__download(file.id)} className="text-dark-500 hover:text-white p-1 ml-auto">
-                ⬇
-              </button>
-              <button
-                onClick={() => handleDeleteFile(file.id)}
-                className="text-dark-500 hover:text-red-400 p-1"
-              >
-                <Trash2 className="w-4 h-4" />
-              </button>
-            </div>
-          ))
+          <FileTree files={files} onDelete={handleDeleteFile} />
         )}
       </div>
     </div>

@@ -114,11 +114,16 @@ with sync_playwright() as p:
             for n, c in entries.items():
                 z.writestr(n, c)
         return b.getvalue()
-    addon = mk({'bp.mcpack': mk({'manifest.json': '{}', 'functions/a.mcfunction': 'say ANTIGO'}), 'rp.mcpack': mk({'textures/t.png': bytes(range(256))})})
+    addon = mk({'bp.mcpack': mk({'manifest.json': '{"modules":[{"type":"data"}]}', 'functions/a.mcfunction': 'say ANTIGO'}), 'rp.mcpack': mk({'manifest.json': '{"modules":[{"type":"resources"}]}', 'textures/t.png': bytes(range(256))})})
     page.get_by_role('button', name='Arquivos').click()
     with page.expect_file_chooser() as chooser:
         page.get_by_text('⬆ Enviar').click()
     chooser.value.set_files([{'name': 'm.mcaddon', 'mimeType': 'application/octet-stream', 'buffer': addon}])
+    page.get_by_text('📁 m.mcaddon').click()
+    assert page.get_by_text('a.mcfunction').count() == 0
+    page.get_by_text('📁 BP · bp.mcpack').click()
+    page.get_by_text('📁 RP · rp.mcpack').wait_for()
+    page.get_by_text('📁 functions').click()
     page.get_by_text('a.mcfunction').wait_for()
     state['plan'] = json.dumps({'reply': 'Dividi', 'tasks': [{'agent_id': ids['programmer'], 'title': 'Pacote', 'description': 'x'}]})
     state['reviews'] = 1
@@ -135,6 +140,20 @@ with sync_playwright() as p:
     assert inner.read('functions/a.mcfunction') == b'say NOVO'
     assert zipfile.ZipFile(io.BytesIO(out.read('rp.mcpack'))).read('textures/t.png') == bytes(range(256))
     step('mcaddon aberto, editado e fechado')
+
+    jar = mk({'META-INF/MANIFEST.MF': 'x', 'com/A.class': bytes(range(200)), 'assets/m/lang/en_us.json': '{}'})
+    page.get_by_role('button', name='Arquivos').click()
+    with page.expect_file_chooser() as chooser:
+        page.get_by_text('⬆ Enviar').click()
+    chooser.value.set_files([{'name': 'mod.jar', 'mimeType': 'application/java-archive', 'buffer': jar}])
+    page.get_by_text('📁 mod.jar').wait_for()
+    assert not any(f['name'] == 'A.class' for f in db()['files'])
+    pack = [f for f in db()['files'] if f['name'] == 'mod.jar'][0]['id']
+    with page.expect_download() as got:
+        page.evaluate('id => window.__download(id)', pack)
+    out = zipfile.ZipFile(got.value.path())
+    assert out.testzip() is None and out.read('com/A.class') == bytes(range(200)) and len(out.namelist()) == 3, out.namelist()
+    step('pastas BP/RP e mod .jar')
 
     with page.expect_download():
         page.get_by_text('Baixar relatório').first.click()

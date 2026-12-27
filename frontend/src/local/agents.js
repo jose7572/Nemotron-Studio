@@ -27,7 +27,7 @@
     calls.push(Date.now());
   }
 
-  async function ask(messages, key, maxTokens) {
+  async function ask(messages, key, maxTokens, effort) {
     key = key || getKey();
     if (!key) throw new Error('Coloque sua API key da NVIDIA em Settings.');
     var res;
@@ -35,7 +35,7 @@
       await slot();
       try {
         res = await http('POST', URL_, { Authorization: 'Bearer ' + key, 'Content-Type': 'application/json', Accept: 'application/json' },
-          { model: MODEL, messages: messages, max_tokens: maxTokens || 16000, temperature: 0.6, stream: false });
+          { model: MODEL, messages: messages, max_tokens: maxTokens || 16000, temperature: 0.6, stream: false, reasoning_effort: effort || 'low' });
       } catch (e) {
         if (attempt < 3) { await sleep(5000 * attempt); continue; }
         throw new Error('Sem resposta da NVIDIA. Verifique a internet. (' + e.message + ')');
@@ -74,9 +74,9 @@
     return out.join('\n') || 'Nada encontrado.';
   }
   var SEARCH_HINT = ' Se precisar de informação da internet (porque o usuário pediu ou porque você não tem certeza), responda APENAS com até 2 linhas "PESQUISAR: <termos>" e aguarde o resultado.';
-  async function askSearching(pid, agent, messages) {
+  async function askSearching(pid, agent, messages, maxTokens) {
     for (var round = 0; ; round++) {
-      var out = await ask(messages);
+      var out = await ask(messages, null, maxTokens);
       var queries = (out.match(/^\s*PESQUISAR:.+$/gim) || []).slice(0, 2).map(function (l) { return l.replace(/^\s*PESQUISAR:\s*/i, '').trim(); });
       if (!queries.length || round >= 2) return out.replace(/^\s*PESQUISAR:.+$/gim, '').trim() || 'Não consegui concluir a pesquisa.';
       var found = '';
@@ -114,7 +114,7 @@
         if (!k) { msg.textContent = 'Cole a chave no campo acima.'; return; }
         localStorage.setItem(KEY, k);
         msg.textContent = 'Testando... pode levar um pouco.';
-        try { await ask([{ role: 'user', content: 'Responda apenas: ok' }], k, 512); msg.textContent = 'Chave salva e funcionando!'; }
+        try { await ask([{ role: 'user', content: 'Responda apenas: ok' }], k, 512, 'none'); msg.textContent = 'Chave salva e funcionando!'; }
         catch (e) { msg.textContent = 'Chave salva, mas o teste falhou: ' + e.message; }
       }),
       button('Remover chave', 'btn-ghost', function () { localStorage.removeItem(KEY); input.value = ''; msg.textContent = 'Chave removida.'; }),
@@ -135,9 +135,17 @@
     var d = db(), project = d.projects.find(function (p) { return p.id === projectId; });
     var agent = d.agents.find(function (a) { return a.id === agentId; }) || { name: 'Diretor', agent_type: 'director' };
     var history = d.messages.filter(function (m) { return m.project_id === projectId && !m.error; }).slice(-20)
-      .map(function (m) { return { role: m.role, content: m.content }; });
-    var wait = el('div', { class: 'card', style: 'position:fixed;left:50%;transform:translateX(-50%);bottom:90px;z-index:90;padding:8px 16px;white-space:nowrap' }, [agent.name + ' está pensando...']);
+      .map(function (m) { return { role: m.role, content: String(m.content).slice(0, 1500) }; });
+    var cancel, seconds = 0, label = el('span', {}, [agent.name + ' está pensando...']);
+    var stopped = new Promise(function (_, no) { cancel = no; });
+    stopped.catch(function () {});
+    var wait = el('div', { class: 'card text-dark-200', style: 'position:fixed;left:12px;right:12px;bottom:90px;z-index:90;padding:8px 16px;display:flex;justify-content:space-between;align-items:center;gap:8px;background:' + (document.documentElement.classList.contains('dark') ? '#0f172a' : '#fff') },
+      [label, el('button', { type: 'button', class: 'btn-ghost text-sm', onclick: function () { cancel(new Error('Cancelado.')); } }, ['Cancelar'])]);
     document.body.append(wait);
+    var clock = setInterval(function () {
+      label.textContent = agent.name + ' está pensando... ' + (++seconds) + 's';
+      if (seconds >= 180) cancel(new Error('A NVIDIA não respondeu em 3 minutos. Tente de novo.'));
+    }, 1000);
     var team = d.agents.filter(function (a) { return a.project_id === projectId && a.agent_type !== 'director'; });
     var prompt = system(project, agent);
     if (agent.agent_type === 'director') {
@@ -148,7 +156,9 @@
         : ' Ainda não há equipe. Se o usuário pedir um trabalho, peça para montar a equipe na aba Agentes e não faça o trabalho.';
     }
     try {
-      var out = await askSearching(projectId, agent, [{ role: 'system', content: prompt + SEARCH_HINT }].concat(history, [await withFiles(projectId, text)]));
+      var out = await Promise.race([stopped, (async function () {
+        return askSearching(projectId, agent, [{ role: 'system', content: prompt + SEARCH_HINT }].concat(history, [await withFiles(projectId, text, 16000)]), 6000);
+      })()]);
       var plan = null, match = out.match(/\{[\s\S]*\}/);
       if (agent.agent_type === 'director' && team.length && match) { try { plan = JSON.parse(match[0]); } catch (e) {} }
       if (!plan || !Array.isArray(plan.tasks)) return { content: out };
@@ -157,7 +167,7 @@
       return { content: (plan.reply || 'Tarefas divididas.') + (lines.length ? '\n\n' + lines.join('\n') + '\n\n' : ''), tasks: tasks };
     }
     catch (e) { return { content: '⚠️ ' + e.message, error: true }; }
-    finally { wait.remove(); }
+    finally { clearInterval(clock); wait.remove(); }
   }
 
   // .mcpack, .mcaddon e .zip (inclusive um pacote dentro do outro)
@@ -184,7 +194,7 @@
     return entries;
   }
   // Pacotes (.zip, .mcpack, .mcaddon) são abertos em arquivos soltos e fechados de novo no download
-  var ARCHIVE = /\.(mcpack|mcaddon|zip)$/i, pathOf = function (f) { return f.path || f.name; };
+  var ARCHIVE = /\.(mcpack|mcaddon|zip|jar)$/i, pathOf = function (f) { return f.path || f.name; };
   var TYPES = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', wav: 'audio/wav', ogg: 'audio/ogg', json: 'application/json', js: 'text/javascript' };
   async function getBlob(f) {
     if (!f.stored) return String(f.content || '').indexOf('data:') === 0 ? await (await fetch(f.content)).blob() : new Blob([f.content || '']);
@@ -193,12 +203,13 @@
     return blob;
   }
   async function extract(blob, prefix, depth, out) {
+    var jar = /\.jar$/i.test(prefix);
     for (var x of await zipEntries(blob)) {
       var name = x.name.replace(/\\/g, '/');
-      if (name.split('/').indexOf('..') >= 0 || name.charAt(0) === '/') continue;
+      if (name.split('/').indexOf('..') >= 0 || name.charAt(0) === '/' || (jar && /\.class$/i.test(name))) continue;
       if (out.length >= 4000) throw new Error('arquivos demais no pacote');
       var data = await x.open();
-      if (ARCHIVE.test(name) && depth < 2) await extract(data, prefix + '/' + name, depth + 1, out);
+      if (!jar && ARCHIVE.test(name) && !/\.jar$/i.test(name) && depth < 2) await extract(data, prefix + '/' + name, depth + 1, out);
       else out.push({ path: prefix + '/' + name, blob: data });
     }
   }
@@ -216,6 +227,13 @@
             var mime = TYPES[ext] || 'application/octet-stream';
             return { entry: { id: ++d.seq, project_id: pid, name: name, path: p.path, size: p.blob.size, stored: true, mime_type: mime, is_directory: false, created_at: new Date().toISOString() }, blob: new Blob([p.blob], { type: mime }) };
           });
+          for (var m of made) {
+            if (m.entry.name !== 'manifest.json') continue;
+            try {
+              var types = (JSON.parse(await m.blob.text()).modules || []).map(function (x) { return x.type; });
+              m.entry.kind = types.indexOf('resources') >= 0 ? 'RP' : types.some(function (t) { return t === 'data' || t === 'script'; }) ? 'BP' : undefined;
+            } catch (e) {}
+          }
           save(d);
           await blobs('readwrite', function (st) { made.forEach(function (m) { st.put(m.blob, m.entry.id); }); });
           d = db();
@@ -279,10 +297,13 @@
     var prefix = pathOf(f) + '/', items = [];
     for (var x of db().files.filter(function (x) { return x.project_id === f.project_id && pathOf(x).indexOf(prefix) === 0; }))
       items.push({ name: pathOf(x).slice(prefix.length), blob: await getBlob(x) });
-    return pack(items);
+    if (!/\.jar$/i.test(f.name)) return pack(items);
+    for (var e of await zipEntries(await getBlob(f)))
+      if (/\.class$/i.test(e.name)) items.push({ name: e.name, blob: await e.open() });
+    return makeZip(items);
   }
 
-  async function readFiles(pid, wanted) {
+  async function readFiles(pid, wanted, limit) {
     await unpack(pid);
     var files = db().files.filter(function (f) { return f.project_id === pid && !f.is_directory && !f.unpacked; }).reverse();
     // primeiro o que foi citado no pedido, depois manifest e scripts
@@ -292,7 +313,7 @@
       return /\.(mcfunction|js|ts|html|css)$/i.test(f.name) ? 2 : 3;
     };
     files.sort(function (x, y) { return rank(x) - rank(y); });
-    var text = '', images = [], skipped = [], left = 60000;
+    var text = '', images = [], skipped = [], left = limit || 60000;
     for (var f of files) {
       try {
         var blob = null;
@@ -318,8 +339,8 @@
     return { text: text, images: images, skipped: skipped.slice(0, 40), all: files.map(pathOf).join('\n').slice(0, 12000) };
   }
   // Mensagem do usuário com os arquivos do projeto anexados
-  async function withFiles(pid, prompt) {
-    var f = await readFiles(pid, prompt), extra = '';
+  async function withFiles(pid, prompt, limit) {
+    var f = await readFiles(pid, prompt, limit), extra = '';
     if (f.all) extra += '\n\nLista de arquivos do projeto:\n' + f.all;
     if (f.text) extra += '\n\nArquivos do projeto (material de consulta):' + f.text;
     if (f.images.length) extra += '\n\nImagens anexadas: ' + f.images.map(function (i) { return i.name; }).join(', ');
@@ -434,7 +455,7 @@
   }
 
   // Agentes editando os arquivos do projeto
-  var FILE_HINT = ' Você altera os arquivos do projeto de verdade, usando estas tags:\n<arquivo caminho="pasta/nome.ext">conteúdo COMPLETO</arquivo> para criar ou reescrever;\n<editar caminho="x"><buscar>trecho exato</buscar><trocar>novo trecho</trocar></editar> para mudanças pontuais (obrigatório em arquivos grandes ou marcados como cortados);\n<apagar caminho="x"/> para remover.\nUse o caminho exatamente como aparece na lista. Pacotes .zip/.mcaddon/.mcpack já estão abertos como pastas: edite os arquivos de dentro, e o app fecha o pacote de novo. Não reescreva um arquivo cujo conteúdo você não viu.\nFora das tags, explique o que fez em no máximo 4 frases, sem mostrar código.';
+  var FILE_HINT = ' Você altera os arquivos do projeto de verdade, usando estas tags:\n<arquivo caminho="pasta/nome.ext">conteúdo COMPLETO</arquivo> para criar ou reescrever;\n<editar caminho="x"><buscar>trecho exato</buscar><trocar>novo trecho</trocar></editar> para mudanças pontuais (obrigatório em arquivos grandes ou marcados como cortados);\n<apagar caminho="x"/> para remover.\nUse o caminho exatamente como aparece na lista. Pacotes .zip/.mcaddon/.mcpack já estão abertos como pastas: edite os arquivos de dentro, e o app fecha o pacote de novo. Não reescreva um arquivo cujo conteúdo você não viu. Em mods .jar de PC você só pode editar recursos e dados (json, lang, texturas, toml); o código Java compilado (.class) não pode ser alterado, então avise o usuário se o pedido exigir isso.\nFora das tags, explique o que fez em no máximo 4 frases, sem mostrar código.';
   async function fileText(f) {
     if (!f.stored) return String(f.content || '');
     var blob = null;
@@ -521,13 +542,13 @@
       if (!project || !pool.length || !canTalk()) return;
       var critic = pool[Math.floor(Math.random() * pool.length)];
       var opinion = await ask([{ role: 'system', content: system(project, critic) + ' Você está numa conversa da equipe. Comente em até 3 frases o trabalho do colega. Seja sincero: elogie, sugira ideias ou reclame. Se for um problema sério que o Diretor precisa saber, comece com "DIRETOR:".' },
-        { role: 'user', content: author.name + ' fez:\n' + work.slice(0, 4000) }], null, 2000);
+        { role: 'user', content: author.name + ' fez:\n' + work.slice(0, 4000) }], null, 600, 'none');
       say(pid, critic, opinion);
       var serious = /^\W*DIRETOR/i.test(opinion);
       d = db();
       if (serious && d.batches && d.batches[batchId]) { d.batches[batchId].notes.push(critic.name + ' sobre ' + author.name + ': ' + opinion); save(d); }
       if (canTalk()) say(pid, author, await ask([{ role: 'system', content: system(project, author) + ' Você está numa conversa da equipe. Responda ao colega em até 2 frases: concorde ou defenda seu trabalho.' },
-        { role: 'user', content: 'Seu trabalho:\n' + work.slice(0, 2000) + '\n\n' + critic.name + ' disse: ' + opinion }], null, 2000));
+        { role: 'user', content: 'Seu trabalho:\n' + work.slice(0, 2000) + '\n\n' + critic.name + ' disse: ' + opinion }], null, 600, 'none'));
     }).catch(console.error);
   }
   window.__debate = function (pid) { return (db().debate || []).filter(function (m) { return m.project_id === pid; }); };
