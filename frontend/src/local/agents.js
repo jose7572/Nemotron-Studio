@@ -40,13 +40,14 @@
         if (attempt < 3) { await sleep(5000 * attempt); continue; }
         throw new Error('Sem resposta da NVIDIA. Verifique a internet. (' + e.message + ')');
       }
-      if ((res.status === 429 || res.status >= 500) && attempt < 5) { await sleep(15000 * attempt); continue; }
+      if ((res.status === 429 || res.status >= 500) && attempt < (res.status === 503 ? 8 : 5)) { await sleep(Math.min(15000 * attempt, 60000)); continue; }
       break;
     }
     var status = res.status, data = res.data;
     if (typeof data === 'string') { try { data = JSON.parse(data); } catch (e) {} }
     if (status === 401 || status === 403) throw new Error('A NVIDIA recusou a chave (erro ' + status + ').');
     if (status === 429) throw new Error('Limite de uso da NVIDIA atingido. Espere um minuto.');
+    if (status >= 500) { var down = new Error('A NVIDIA está instável (erro ' + status + '). É no servidor deles.'); down.temporary = true; throw down; }
     if (status >= 300) throw new Error('Erro ' + status + ' da NVIDIA: ' + JSON.stringify(data).slice(0, 200));
     var choice = (data.choices || [])[0] || {};
     var text = String(choice.message?.content || '').replace(/<think>[\s\S]*?<\/think>/g, '');
@@ -807,12 +808,13 @@
       ids.forEach(function (i) { delete working[i]; });
       setTask(taskId, { status: 'failed' });
       var tries = (task.tries || 0) + 1;
-      if (task.auto && window.__mode(pid).loop && tries < 3) {
+      var again = task.auto && tries < 4 && (e.temporary || (window.__mode(pid).loop && tries < 3));
+      if (again) {
         setTask(taskId, { tries: tries });
         background(true);
-        setTimeout(function () { enqueue(pid, taskId); background(false); }, 30000);
+        setTimeout(function () { enqueue(pid, taskId); background(false); }, e.temporary ? 90000 : 30000);
       }
-      d = db(); post(d, pid, ids[0], '⚠️ Falha em "' + task.title + '": ' + e.message + '\nToque em ▶ na aba Tarefas para tentar de novo.'); save(d); refresh(pid);
+      d = db(); post(d, pid, ids[0], '⚠️ Falha em "' + task.title + '": ' + e.message + (again ? '\nVou tentar de novo sozinho em instantes.' : '\nToque em ▶ na aba Tarefas para tentar de novo.')); save(d); refresh(pid);
     }
   }
 
