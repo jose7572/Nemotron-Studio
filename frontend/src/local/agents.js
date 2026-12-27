@@ -161,7 +161,7 @@
   }
 
   // .mcpack, .mcaddon e .zip (inclusive um pacote dentro do outro)
-  async function readZip(blob, prefix, budget, depth) {
+  async function zipEntries(blob) {
     var tail = new DataView(await blob.slice(Math.max(0, blob.size - 66000)).arrayBuffer()), e = tail.byteLength - 22;
     while (e >= 0 && tail.getUint32(e, true) !== 0x06054b50) e--;
     if (e < 0) throw new Error('zip inválido');
@@ -180,26 +180,118 @@
       if (x.method !== 8) throw new Error('compressão não suportada');
       return new Response(data.stream().pipeThrough(new DecompressionStream('deflate-raw'))).blob();
     }
-    // manifest primeiro, depois a lógica do pacote, por último modelos e traduções
-    var rank = function (x) { return /manifest\.json$/i.test(x.name) ? 0 : /\.(mcfunction|js|ts)$|(^|\/)(entities|items|blocks|recipes|functions|scripts|entity)\//i.test(x.name) ? 1 : 2; };
-    entries.sort(function (a, b) { return rank(a) - rank(b); });
-    var out = '\n\n=== Pacote ' + prefix + ' (' + entries.length + ' arquivos) ===\n' + entries.map(function (x) { return x.name; }).join('\n').slice(0, 4000);
-    budget.left -= out.length;
-    for (var x of entries) {
-      try {
-        if (/\.(mcpack|mcaddon|zip)$/i.test(x.name)) {
-          if (depth < 2 && x.size < 100 * 1024 * 1024) out += await readZip(await open(x), prefix + '/' + x.name, budget, depth + 1);
-        } else if (budget.left > 0 && x.size < 2000000 && /\.(json|mcfunction|js|ts|lang|txt|md|material)$/i.test(x.name)) {
-          var body = (await (await open(x)).text()).slice(0, Math.min(budget.left, 8000));
-          budget.left -= body.length;
-          out += '\n\n--- ' + prefix + '/' + x.name + ' ---\n' + body;
-        }
-      } catch (err) { out += '\n[não consegui ler ' + x.name + ']'; }
-    }
-    return out;
+    entries.forEach(function (x) { x.open = function () { return open(x); }; });
+    return entries;
   }
-  async function readFiles(pid) {
-    var files = db().files.filter(function (f) { return f.project_id === pid && !f.is_directory; }).reverse(); // os enviados por último têm prioridade
+  // Pacotes (.zip, .mcpack, .mcaddon) são abertos em arquivos soltos e fechados de novo no download
+  var ARCHIVE = /\.(mcpack|mcaddon|zip)$/i, pathOf = function (f) { return f.path || f.name; };
+  var TYPES = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', wav: 'audio/wav', ogg: 'audio/ogg', json: 'application/json', js: 'text/javascript' };
+  async function getBlob(f) {
+    if (!f.stored) return String(f.content || '').indexOf('data:') === 0 ? await (await fetch(f.content)).blob() : new Blob([f.content || '']);
+    var blob = null;
+    await blobs('readonly', function (st) { var r = st.get(f.id); r.onsuccess = function () { blob = r.result; }; });
+    return blob;
+  }
+  async function extract(blob, prefix, depth, out) {
+    for (var x of await zipEntries(blob)) {
+      var name = x.name.replace(/\\/g, '/');
+      if (name.split('/').indexOf('..') >= 0 || name.charAt(0) === '/') continue;
+      if (out.length >= 4000) throw new Error('arquivos demais no pacote');
+      var data = await x.open();
+      if (ARCHIVE.test(name) && depth < 2) await extract(data, prefix + '/' + name, depth + 1, out);
+      else out.push({ path: prefix + '/' + name, blob: data });
+    }
+  }
+  var unpacking = Promise.resolve();
+  function unpack(pid) {
+    var job = unpacking.then(async function () {
+      var list = db().files.filter(function (f) { return f.project_id === pid && ARCHIVE.test(f.name) && !f.unpacked && !f.broken; });
+      for (var pack of list) {
+        var parts = [];
+        try {
+          await extract(await getBlob(pack), pathOf(pack), 0, parts);
+          var d = db();
+          var made = parts.map(function (p) {
+            var name = p.path.split('/').pop(), ext = name.split('.').pop().toLowerCase();
+            var mime = TYPES[ext] || 'application/octet-stream';
+            return { entry: { id: ++d.seq, project_id: pid, name: name, path: p.path, size: p.blob.size, stored: true, mime_type: mime, is_directory: false, created_at: new Date().toISOString() }, blob: new Blob([p.blob], { type: mime }) };
+          });
+          save(d);
+          await blobs('readwrite', function (st) { made.forEach(function (m) { st.put(m.blob, m.entry.id); }); });
+          d = db();
+          made.forEach(function (m) { d.files.push(m.entry); });
+          d.files.find(function (f) { return f.id === pack.id; }).unpacked = true;
+          save(d);
+        } catch (e) {
+          console.error(e);
+          var fail = db(); fail.files.find(function (f) { return f.id === pack.id; }).broken = true;
+          post(fail, pid, null, '⚠️ Não consegui abrir ' + pack.name + ': ' + e.message); save(fail);
+        }
+      }
+      if (list.length) refresh(pid);
+    });
+    unpacking = job.catch(console.error);
+    return job;
+  }
+  function dropPackage(pid, path) {
+    var d = db();
+    var inside = d.files.filter(function (f) { return f.project_id === pid && pathOf(f).indexOf(path + '/') === 0; });
+    d.files = d.files.filter(function (f) { return inside.indexOf(f) < 0; });
+    save(d);
+    inside.forEach(function (f) { window.__dropBlob(f.id); });
+  }
+  window.__dropPackage = function (id) {
+    var f = db().files.find(function (x) { return x.id === id; });
+    if (f && f.unpacked) dropPackage(f.project_id, pathOf(f));
+  };
+
+  var CRC = new Uint32Array(256).map(function (_, n) { for (var k = 0; k < 8; k++) n = n & 1 ? 0xedb88320 ^ (n >>> 1) : n >>> 1; return n; });
+  function crc32(bytes) { var c = -1; for (var i = 0; i < bytes.length; i++) c = CRC[(c ^ bytes[i]) & 255] ^ (c >>> 8); return (c ^ -1) >>> 0; }
+  async function makeZip(items) {
+    var parts = [], central = [], offset = 0;
+    for (var item of items) {
+      var raw = new Uint8Array(await item.blob.arrayBuffer()), name = new TextEncoder().encode(item.name);
+      var packed = await new Response(new Blob([raw]).stream().pipeThrough(new CompressionStream('deflate-raw'))).blob();
+      var head = new DataView(new ArrayBuffer(30)), dir = new DataView(new ArrayBuffer(46)), crc = crc32(raw);
+      head.setUint32(0, 0x04034b50, true); head.setUint16(4, 20, true); head.setUint16(6, 0x800, true); head.setUint16(8, 8, true); head.setUint16(12, 33, true);
+      head.setUint32(14, crc, true); head.setUint32(18, packed.size, true); head.setUint32(22, raw.length, true); head.setUint16(26, name.length, true);
+      dir.setUint32(0, 0x02014b50, true); dir.setUint16(4, 20, true); dir.setUint16(6, 20, true); dir.setUint16(8, 0x800, true); dir.setUint16(10, 8, true); dir.setUint16(14, 33, true);
+      dir.setUint32(16, crc, true); dir.setUint32(20, packed.size, true); dir.setUint32(24, raw.length, true); dir.setUint16(28, name.length, true); dir.setUint32(42, offset, true);
+      parts.push(head, name, packed); central.push(dir, name); offset += 30 + name.length + packed.size;
+    }
+    var size = central.reduce(function (s, c) { return s + c.byteLength; }, 0), end = new DataView(new ArrayBuffer(22));
+    end.setUint32(0, 0x06054b50, true); end.setUint16(8, items.length, true); end.setUint16(10, items.length, true); end.setUint32(12, size, true); end.setUint32(16, offset, true);
+    return new Blob(parts.concat(central, [end]), { type: 'application/zip' });
+  }
+  // items: caminhos relativos ao pacote; pastas com nome de pacote voltam a ser pacotes
+  async function pack(items) {
+    var plain = [], nested = {};
+    items.forEach(function (i) {
+      var parts = i.name.split('/'), at = parts.findIndex(function (p, n) { return n < parts.length - 1 && ARCHIVE.test(p); });
+      if (at < 0) { plain.push(i); return; }
+      var key = parts.slice(0, at + 1).join('/');
+      (nested[key] = nested[key] || []).push({ name: parts.slice(at + 1).join('/'), blob: i.blob });
+    });
+    for (var key in nested) plain.push({ name: key, blob: await pack(nested[key]) });
+    return makeZip(plain);
+  }
+  async function rebuild(f) {
+    var prefix = pathOf(f) + '/', items = [];
+    for (var x of db().files.filter(function (x) { return x.project_id === f.project_id && pathOf(x).indexOf(prefix) === 0; }))
+      items.push({ name: pathOf(x).slice(prefix.length), blob: await getBlob(x) });
+    return pack(items);
+  }
+
+  async function readFiles(pid, wanted) {
+    await unpack(pid);
+    var files = db().files.filter(function (f) { return f.project_id === pid && !f.is_directory && !f.unpacked; }).reverse();
+    // primeiro o que foi citado no pedido, depois manifest e scripts
+    var rank = function (f) {
+      if (String(wanted || '').indexOf(f.name) >= 0) return 0;
+      if (/manifest\.json$/i.test(f.name)) return 1;
+      return /\.(mcfunction|js|ts|html|css)$/i.test(f.name) ? 2 : 3;
+    };
+    files.sort(function (x, y) { return rank(x) - rank(y); });
     var text = '', images = [], skipped = [], left = 60000;
     for (var f of files) {
       try {
@@ -215,12 +307,7 @@
           images.push({ name: f.name, url: canvas.toDataURL('image/jpeg', 0.8) });
           continue;
         }
-        if (/\.(mcpack|mcaddon|zip)$/i.test(f.name)) {
-          if (left <= 0) { skipped.push(f.name); continue; }
-          var budget = { left: left };
-          text += await readZip(blob, f.name, budget, 0); left = budget.left;
-          continue;
-        }
+        if (ARCHIVE.test(f.name)) { skipped.push(f.name); continue; }
         var part = await blob.slice(0, Math.max(left, 0) * 2).text();
         var bad = (part.slice(0, 4000).match(/[\u0000\uFFFD]/g) || []).length;
         if (left <= 0 || bad > 8) { skipped.push(f.name); continue; }
@@ -228,11 +315,12 @@
         text += '\n\n=== Arquivo: ' + (f.path || f.name) + ' ===\n' + cut + (cut.length < part.length || blob.size > cut.length * 4 ? '\n[cortado]' : '');
       } catch (e) { skipped.push(f.name); }
     }
-    return { text: text, images: images, skipped: skipped };
+    return { text: text, images: images, skipped: skipped.slice(0, 40), all: files.map(pathOf).join('\n').slice(0, 12000) };
   }
   // Mensagem do usuário com os arquivos do projeto anexados
   async function withFiles(pid, prompt) {
-    var f = await readFiles(pid), extra = '';
+    var f = await readFiles(pid, prompt), extra = '';
+    if (f.all) extra += '\n\nLista de arquivos do projeto:\n' + f.all;
     if (f.text) extra += '\n\nArquivos do projeto (material de consulta):' + f.text;
     if (f.images.length) extra += '\n\nImagens anexadas: ' + f.images.map(function (i) { return i.name; }).join(', ');
     if (f.skipped.length) extra += '\n\nArquivos que não puderam ser lidos: ' + f.skipped.join(', ');
@@ -346,7 +434,7 @@
   }
 
   // Agentes editando os arquivos do projeto
-  var FILE_HINT = ' Você altera os arquivos do projeto de verdade, usando estas tags:\n<arquivo caminho="pasta/nome.ext">conteúdo COMPLETO</arquivo> para criar ou reescrever;\n<editar caminho="x"><buscar>trecho exato</buscar><trocar>novo trecho</trocar></editar> para mudanças pontuais (obrigatório em arquivos grandes ou marcados como cortados);\n<apagar caminho="x"/> para remover.\nFora das tags, explique o que fez em no máximo 4 frases, sem mostrar código.';
+  var FILE_HINT = ' Você altera os arquivos do projeto de verdade, usando estas tags:\n<arquivo caminho="pasta/nome.ext">conteúdo COMPLETO</arquivo> para criar ou reescrever;\n<editar caminho="x"><buscar>trecho exato</buscar><trocar>novo trecho</trocar></editar> para mudanças pontuais (obrigatório em arquivos grandes ou marcados como cortados);\n<apagar caminho="x"/> para remover.\nUse o caminho exatamente como aparece na lista. Pacotes .zip/.mcaddon/.mcpack já estão abertos como pastas: edite os arquivos de dentro, e o app fecha o pacote de novo. Não reescreva um arquivo cujo conteúdo você não viu.\nFora das tags, explique o que fez em no máximo 4 frases, sem mostrar código.';
   async function fileText(f) {
     if (!f.stored) return String(f.content || '');
     var blob = null;
@@ -402,9 +490,9 @@
   window.__download = async function (id) {
     var f = db().files.find(function (x) { return x.id === id; });
     if (!f) { window.alert('Arquivo não existe mais.'); return; }
-    var blob = null;
-    if (f.stored) await blobs('readonly', function (st) { var r = st.get(id); r.onsuccess = function () { blob = r.result; }; });
-    else blob = new Blob([f.content || '']);
+    var blob;
+    try { blob = f.unpacked ? await rebuild(f) : await getBlob(f); }
+    catch (e) { window.alert('Não consegui preparar o arquivo: ' + e.message); return; }
     if (!isNative()) { var a = el('a', { href: URL.createObjectURL(blob), download: f.name }); document.body.append(a); a.click(); a.remove(); return; }
     try {
       var url = await new Promise(function (ok, no) { var r = new FileReader(); r.onload = function () { ok(r.result); }; r.onerror = no; r.readAsDataURL(blob); });
@@ -447,7 +535,7 @@
   // Modo contínuo
   window.__mode = function (pid) { var p = db().projects.find(function (x) { return x.id === pid; }) || {}; return { auto: p.mode === 'auto', loop: !!p.loop }; };
   window.__setLoop = function (pid, on) { var d = db(); d.projects.find(function (p) { return p.id === pid; }).loop = on; save(d); };
-  var MAX_CYCLES = 15;
+  var MAX_CYCLES = 40;
   function addBatch(pid, batchData, tasks, auto) {
     var d = db(), batch = ++d.seq;
     (d.batches = d.batches || {})[batch] = batchData;
@@ -588,6 +676,10 @@
     d = db(); delete d.batches[id];
     post(d, pid, director.id, '📋 Resumo do Diretor\n\n' + text);
     if (report) d.messages[d.messages.length - 1].file = report;
+    d.files.filter(function (f) { return f.project_id === pid && f.unpacked && batch.changes.some(function (c) { return c.path.indexOf((f.path || f.name) + '/') === 0; }); }).forEach(function (f) {
+      post(d, pid, director.id, '📦 ' + f.name + ' atualizado');
+      var m = d.messages[d.messages.length - 1]; m.file = f.id; m.label = 'Baixar ' + f.name;
+    });
     save(d); wait.remove(); refresh(pid);
   }
 
@@ -754,6 +846,11 @@
       for (var file of Array.from(input.files)) {
         if (file.size > 100 * 1024 * 1024) { problems.push(file.name + ': passa de 100 MB'); continue; }
         try {
+          var older = db().files.find(function (f) { return f.project_id === pid && (f.path || f.name) === file.name && ARCHIVE.test(f.name); });
+          if (older) {
+            dropPackage(pid, file.name);
+            var od = db(); od.files = od.files.filter(function (f) { return f.id !== older.id; }); save(od); window.__dropBlob(older.id);
+          }
           var id = db().seq + 1;
           var d = db(); d.seq = id; save(d); // reserva o número
           await blobs('readwrite', function (store) { store.put(file, id); });
@@ -762,6 +859,7 @@
           save(d);
         } catch (e) { problems.push(file.name + ': sem espaço no aparelho'); }
       }
+      try { await unpack(pid); } catch (e) { problems.push(e.message); }
       wait.remove();
       input.remove(); refresh(pid);
       if (problems.length) window.alert(problems.join('\n'));

@@ -122,7 +122,7 @@
       }
       if (!p[2] && method === 'post') return done(add('files', Object.assign({}, body, { project_id: fp })));
       if (p[2] === 'upload') fail(config, 503, 'Upload indisponível sem servidor');
-      if (method === 'delete') { window.__dropBlob(+p[2]); db.files = db.files.filter(function (x) { return !(x.id === +p[2] && x.project_id === fp); }); return done({}); }
+      if (method === 'delete') { window.__dropPackage(+p[2]); db = load(); window.__dropBlob(+p[2]); db.files = db.files.filter(function (x) { return !(x.id === +p[2] && x.project_id === fp); }); return done({}); }
       if (method === 'patch') return done(patch('files', p[2], fp));
       var file = of('files', fp).find(function (x) { return x.id === +p[2]; });
       if (file) return done(file);

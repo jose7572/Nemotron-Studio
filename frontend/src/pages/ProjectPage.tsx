@@ -427,7 +427,7 @@ function ChatTab({
               {msg.image && <div ref={(el) => el && (window as any).__showImage(el, msg.image)} />}
               {msg.file && (
                 <button onClick={() => (window as any).__download(msg.file)} className="btn-primary mt-2">
-                  ⬇ Baixar relatório
+                  ⬇ {msg.label || 'Baixar relatório'}
                 </button>
               )}
             </div>
@@ -520,7 +520,7 @@ function LoopSwitch({ projectId }: { projectId: number }) {
     <label className="card flex items-center justify-between gap-3">
       <span>
         <span className="block text-sm font-medium text-white">Trabalhar até ficar pronto</span>
-        <span className="block text-xs text-dark-500">Revisa e corrige em rodadas (máximo 15)</span>
+        <span className="block text-xs text-dark-500">Revisa e corrige em rodadas (máximo 40)</span>
       </span>
       <input
         type="checkbox"

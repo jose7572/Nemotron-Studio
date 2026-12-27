@@ -1,5 +1,5 @@
 """Abre o app compilado (dist/) e percorre o fluxo principal com a NVIDIA simulada."""
-import json, mimetypes, pathlib
+import io, json, mimetypes, pathlib, zipfile
 from playwright.sync_api import sync_playwright
 
 DIST = pathlib.Path(__file__).resolve().parent.parent / 'dist'
@@ -20,6 +20,8 @@ def answer(body):
         return 'DIRETOR: não gostei'
     if 'Sua tarefa: Corrigir' in text:
         return 'Corrigi.\n<editar caminho="app.js"><buscar>um</buscar><trocar>dois</trocar></editar>'
+    if 'Sua tarefa: Pacote' in text:
+        return 'Editei.\n<editar caminho="m.mcaddon/bp.mcpack/functions/a.mcfunction"><buscar>ANTIGO</buscar><trocar>NOVO</trocar></editar>'
     if 'Sua tarefa: Codigo' in text:
         if 'Resultados da pesquisa' not in text:
             return 'PESQUISAR: javascript'
@@ -106,8 +108,36 @@ with sync_playwright() as p:
     assert d['tasks'] == []
     step('arquivos, imagem, som, pesquisa, modo contínuo e relatório')
 
+    def mk(entries):
+        b = io.BytesIO()
+        with zipfile.ZipFile(b, 'w', zipfile.ZIP_DEFLATED) as z:
+            for n, c in entries.items():
+                z.writestr(n, c)
+        return b.getvalue()
+    addon = mk({'bp.mcpack': mk({'manifest.json': '{}', 'functions/a.mcfunction': 'say ANTIGO'}), 'rp.mcpack': mk({'textures/t.png': bytes(range(256))})})
+    page.get_by_role('button', name='Arquivos').click()
+    with page.expect_file_chooser() as chooser:
+        page.get_by_text('⬆ Enviar').click()
+    chooser.value.set_files([{'name': 'm.mcaddon', 'mimeType': 'application/octet-stream', 'buffer': addon}])
+    page.get_by_text('a.mcfunction').wait_for()
+    state['plan'] = json.dumps({'reply': 'Dividi', 'tasks': [{'agent_id': ids['programmer'], 'title': 'Pacote', 'description': 'x'}]})
+    state['reviews'] = 1
+    page.get_by_role('button', name='Chat').click()
+    box.fill('mude o addon')
+    page.keyboard.press('Enter')
+    page.get_by_role('button', name='Automático').click()
+    page.get_by_text('Baixar m.mcaddon').wait_for(timeout=60000)
+    with page.expect_download() as got:
+        page.get_by_text('Baixar m.mcaddon').click()
+    out = zipfile.ZipFile(got.value.path())
+    assert out.testzip() is None and sorted(out.namelist()) == ['bp.mcpack', 'rp.mcpack'], out.namelist()
+    inner = zipfile.ZipFile(io.BytesIO(out.read('bp.mcpack')))
+    assert inner.read('functions/a.mcfunction') == b'say NOVO'
+    assert zipfile.ZipFile(io.BytesIO(out.read('rp.mcpack'))).read('textures/t.png') == bytes(range(256))
+    step('mcaddon aberto, editado e fechado')
+
     with page.expect_download():
-        page.get_by_text('Baixar relatório').click()
+        page.get_by_text('Baixar relatório').first.click()
     page.get_by_role('button', name='Debate').click()
     page.get_by_text('DIRETOR: não gostei').first.wait_for(timeout=15000)
     page.get_by_role('button', name='Tarefas').click()
