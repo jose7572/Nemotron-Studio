@@ -22,7 +22,6 @@ jobs:
         with:
           distribution: temurin
           java-version: 21
-      - uses: android-actions/setup-android@v3
       # mesma assinatura entre builds, para instalar por cima
       - uses: actions/cache@v4
         with:
