@@ -216,6 +216,23 @@
     finally { clearInterval(clock); wait.remove(); }
   }
 
+  // Pedido vindo de fora da tela (Telegram): vai ao Diretor e as tarefas começam sozinhas
+  window.__remote = async function (pid, text) {
+    var director = db().agents.find(function (a) { return a.project_id === pid && a.agent_type === 'director'; }) || {};
+    var reply = await window.__chat(pid, director.id, text);
+    var d = db();
+    [['user', text], ['assistant', reply.content]].forEach(function (m) {
+      d.messages.push({ id: ++d.seq, project_id: pid, role: m[0], content: m[1], metadata: {}, agent_id: director.id, error: reply.error, created_at: new Date().toISOString() });
+    });
+    var tasks = reply.tasks && reply.tasks.length ? reply.tasks : null;
+    if (tasks) d.projects.find(function (p) { return p.id === pid; }).mode = 'auto';
+    save(d);
+    if (tasks) addBatch(pid, { request: text, outputs: [], notes: [], changes: [], cycle: 1, auto: true, telegram: true }, tasks, true);
+    refresh(pid);
+    return { content: reply.content, tasks: tasks };
+  };
+  window.__background = background;
+
   // .mcpack, .mcaddon e .zip (inclusive um pacote dentro do outro)
   async function zipEntries(blob) {
     var tail = new DataView(await blob.slice(Math.max(0, blob.size - 66000)).arrayBuffer()), e = tail.byteLength - 22;
@@ -814,6 +831,7 @@
         background(true);
         setTimeout(function () { enqueue(pid, taskId); background(false); }, e.temporary ? 90000 : 30000);
       }
+      if (!again && batch && batch.telegram && window.__notifyTelegram) window.__notifyTelegram('⚠️ Falha em "' + task.title + '": ' + e.message + '\nAbra o app e toque em ▶ na aba Tarefas.');
       d = db(); post(d, pid, ids[0], '⚠️ Falha em "' + task.title + '": ' + e.message + (again ? '\nVou tentar de novo sozinho em instantes.' : '\nToque em ▶ na aba Tarefas para tentar de novo.')); save(d); refresh(pid);
     }
   }
@@ -835,7 +853,7 @@
         if (plan && !plan.done && plan.tasks.length && batch.cycle < MAX_CYCLES && window.__mode(pid).loop) {
           d = db(); post(d, pid, director.id, '🔁 Rodada ' + (batch.cycle + 1) + ': ' + plan.reply); delete d.batches[id]; save(d);
           wait.remove();
-          addBatch(pid, { request: batch.request, outputs: batch.outputs.slice(-12), notes: [], changes: batch.changes, cycle: batch.cycle + 1, auto: true }, plan.tasks, true);
+          addBatch(pid, { request: batch.request, outputs: batch.outputs.slice(-12), notes: [], changes: batch.changes, cycle: batch.cycle + 1, auto: true, telegram: batch.telegram }, plan.tasks, true);
           return;
         }
         if (!plan) text = '⚠️ Não consegui conferir o resultado. O modo contínuo parou.\n';
@@ -856,6 +874,7 @@
       var m = d.messages[d.messages.length - 1]; m.file = f.id; m.label = 'Baixar ' + f.name;
     });
     save(d); wait.remove(); refresh(pid);
+    if (batch.telegram && window.__notifyTelegram) window.__notifyTelegram('📋 ' + project.name + '\n\n' + text);
   }
 
   // Serviço Android que mantém o app rodando enquanto os agentes trabalham

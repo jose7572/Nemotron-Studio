@@ -205,6 +205,9 @@ export function SettingsPage() {
           <button onClick={() => (window as any).__nvidiaKey()} className="btn-primary w-full">
             API Key da NVIDIA (Nemotron 3.5 Super VL)
           </button>
+          <button onClick={() => (window as any).__telegram()} className="btn-primary w-full mt-2">
+            Conectar ao Telegram
+          </button>
         </CardContent>
       </Card>
 

@@ -1,11 +1,11 @@
 """Abre o app compilado (dist/) e percorre o fluxo principal com a NVIDIA simulada."""
-import io, json, mimetypes, pathlib, zipfile
+import io, json, mimetypes, pathlib, time, zipfile
 from playwright.sync_api import sync_playwright
 
 DIST = pathlib.Path(__file__).resolve().parent.parent / 'dist'
 PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg=='
 CORS = {'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': '*'}
-state = {'reviews': 0, 'plan': None}
+state = {'reviews': 0, 'plan': None, 'updates': [], 'sent': []}
 
 
 def answer(body):
@@ -38,6 +38,22 @@ def answer(body):
 
 def route(r):
     url = r.request.url
+    if 'api.telegram.org' in url or 'api.groq.com' in url:
+        if r.request.method == 'OPTIONS':
+            return r.fulfill(status=204, headers=CORS)
+        if 'groq' in url:
+            body = {'text': 'crie o arquivo pelo audio'}
+        elif '/file/' in url:
+            return r.fulfill(headers=CORS, content_type='audio/ogg', body=b'OggS')
+        elif url.endswith('getUpdates'):
+            time.sleep(0.2)
+            body = {'ok': True, 'result': [state['updates'].pop(0)] if state['updates'] else []}
+        elif url.endswith('getFile'):
+            body = {'ok': True, 'result': {'file_path': 'voice/file_0.oga'}}
+        else:
+            state['sent'].append(r.request.post_data_json['text'])
+            body = {'ok': True, 'result': {}}
+        return r.fulfill(headers=CORS, content_type='application/json', body=json.dumps(body))
     if 'nvidia.com' in url or 'duckduckgo' in url or 'wikipedia' in url:
         if r.request.method == 'OPTIONS':
             return r.fulfill(status=204, headers=CORS)
@@ -178,3 +194,27 @@ with sync_playwright() as p:
     assert not db()['projects'][0]['loop']
     assert not errors, errors
     step('download, debate e interruptor')
+
+    page.goto('https://localhost/settings')
+    page.get_by_role('button', name='Conectar ao Telegram').click()
+    page.get_by_placeholder('Token do @BotFather').fill('123:abc')
+    page.get_by_placeholder('Chave da Groq (para áudio)').fill('gsk_teste')
+    page.get_by_role('button', name='Salvar e ligar').click()
+    code = page.evaluate("JSON.parse(localStorage['nemotron-telegram']).code")
+
+    def message(n, chat, **kw):
+        return {'update_id': n, 'message': {'chat': {'id': chat, 'type': 'private'}, **kw}}
+
+    def wait_sent(start):
+        for _ in range(300):
+            if any(s.startswith(start) for s in state['sent']):
+                return
+            page.wait_for_timeout(200)
+        raise AssertionError(state['sent'])
+    state['plan'] = json.dumps({'reply': 'Dividi', 'tasks': [{'funcao': 'programmer', 'title': 'Codigo', 'description': 'x'}]})
+    state['updates'] = [message(1, 999, text='/start 000000'), message(2, 7, text='/start ' + code), message(3, 999, text='intruso'), message(4, 7, voice={'file_id': 'v', 'file_size': 4})]
+    wait_sent('📋 Teste')
+    assert any(s == '🎙️ Entendi: crie o arquivo pelo audio' for s in state['sent']), state['sent']
+    assert not any(m['content'] == 'intruso' for m in db()['messages'])
+    assert not errors, errors
+    step('telegram: pareamento, áudio, tarefas e resumo')
