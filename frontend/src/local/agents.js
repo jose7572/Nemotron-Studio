@@ -180,7 +180,7 @@
       prompt += team.length
         ? ' Você coordena a equipe e NUNCA executa o trabalho sozinho. Quando o usuário pedir algo, divida em NO MÁXIMO 8 tarefas curtas e diferentes (não precisa usar todo mundo). ' +
           'Equipe disponível (função: quantidade): ' + Object.keys(byRole).map(function (r) { return r + ': ' + byRole[r].length; }).join(', ') +
-          '. Você vê só os nomes dos arquivos; quem executa lê o conteúdo, então cite em cada tarefa os nomes dos arquivos envolvidos. Tarefas de tester e supervisor vêm por último. Responda SOMENTE com JSON válido: {"reply":"resumo curto","tasks":[{"funcao":"programmer","title":"título","description":"até 40 palavras"}]}. Se for só conversa ou pergunta, use "tasks":[].'
+          '. Você vê só os nomes dos arquivos; quem executa lê o conteúdo, então cite em cada tarefa os nomes dos arquivos envolvidos. Tarefas de tester e supervisor vêm por último. Nunca crie tarefa de planejar, dividir ou distribuir trabalho: a divisão é você quem faz agora, neste JSON, e cada tarefa já é o trabalho em si. Responda SOMENTE com JSON válido: {"reply":"resumo curto","tasks":[{"funcao":"programmer","title":"título","description":"até 40 palavras"}]}. Se for só conversa ou pergunta, use "tasks":[].'
         : ' Ainda não há equipe. Se o usuário pedir um trabalho, peça para montar a equipe na aba Agentes e não faça o trabalho.';
     }
     try {
@@ -193,7 +193,7 @@
       var plan = agent.agent_type === 'director' && team.length ? readPlan(out) : null;
       if (!plan) return { content: out };
       var turn = {};
-      var tasks = plan.tasks.filter(function (t) { return t && t.title; }).map(function (t) {
+      var tasks = plan.tasks.filter(function (t) { return t && t.title && !/^\s*(distribuir|dividir|delegar)\b.*(tarefa|trabalho|equipe|agente)/i.test(t.title); }).map(function (t) {
         // reveza entre os agentes da mesma função
         var list = byRole[t.funcao];
         if (list) { turn[t.funcao] = (turn[t.funcao] || 0) + 1; t.agent_id = list[(turn[t.funcao] - 1) % list.length].id; }
