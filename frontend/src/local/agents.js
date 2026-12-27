@@ -27,7 +27,7 @@
     calls.push(Date.now());
   }
 
-  async function ask(messages, key, maxTokens, effort) {
+  async function ask(messages, key, maxTokens, effort, part) {
     key = key || getKey();
     if (!key) throw new Error('Coloque sua API key da NVIDIA em Settings.');
     var res;
@@ -48,9 +48,34 @@
     if (status === 401 || status === 403) throw new Error('A NVIDIA recusou a chave (erro ' + status + ').');
     if (status === 429) throw new Error('Limite de uso da NVIDIA atingido. Espere um minuto.');
     if (status >= 300) throw new Error('Erro ' + status + ' da NVIDIA: ' + JSON.stringify(data).slice(0, 200));
-    var text = String(((data.choices || [])[0] || {}).message?.content || '').replace(/<think>[\s\S]*?<\/think>/g, '').trim();
-    if (!text) throw new Error('A NVIDIA devolveu uma resposta vazia. Tente de novo.');
-    return text;
+    var choice = (data.choices || [])[0] || {};
+    var text = String(choice.message?.content || '').replace(/<think>[\s\S]*?<\/think>/g, '');
+    if (!text.trim()) throw new Error('A NVIDIA devolveu uma resposta vazia. Tente de novo.');
+    if (!part) return text.trim();
+    part.cut = choice.finish_reason === 'length';
+    return text; // sem cortar espaços, para emendar a continuação
+  }
+
+  // Resposta longa: se vier cortada, pede a continuação e emenda
+  var MAX_PARTS = 6;
+  function unfinished(text) { return /<(arquivo|editar) /.test(text.replace(TAGS, '')); }
+  function join(a, b) {
+    b = b.replace(/^\s*```[\w-]*\n/, '');
+    var open = b.match(/^\s*<(arquivo|editar) caminho="[^"]+">/);
+    if (open && unfinished(a) && a.lastIndexOf(open[0].trim()) >= 0) return a.slice(0, a.lastIndexOf(open[0].trim())) + b; // recomeçou o mesmo arquivo
+    for (var n = Math.min(a.length, b.length, 600); n >= 25; n--) if (a.slice(-n) === b.slice(0, n)) return a + b.slice(n);
+    return a + b;
+  }
+  async function askFull(messages, maxTokens, effort) {
+    var part = {}, text = await ask(messages, null, maxTokens, effort, part);
+    for (var i = 1; i < MAX_PARTS && (part.cut || unfinished(text)); i++) {
+      var more;
+      try {
+        more = await ask(messages.concat([{ role: 'assistant', content: text }, { role: 'user', content: 'Sua resposta foi cortada. Continue exatamente do caractere onde parou, sem repetir nada, sem comentários e sem ```. Feche as tags abertas.' }]), null, maxTokens, 'none', part);
+      } catch (e) { break; } // fica com o que já veio
+      text = join(text, more);
+    }
+    return text.trim();
   }
 
   // Pesquisa na internet: DuckDuckGo, com a Wikipédia como reserva
@@ -76,7 +101,7 @@
   var SEARCH_HINT = ' Se precisar de informação da internet (porque o usuário pediu ou porque você não tem certeza), responda APENAS com até 2 linhas "PESQUISAR: <termos>" e aguarde o resultado.';
   async function askSearching(pid, agent, messages, maxTokens, effort) {
     for (var round = 0; ; round++) {
-      var out = await ask(messages, null, maxTokens, effort);
+      var out = await askFull(messages, maxTokens, effort);
       var queries = (out.match(/^\s*PESQUISAR:.+$/gim) || []).slice(0, 2).map(function (l) { return l.replace(/^\s*PESQUISAR:\s*/i, '').trim(); });
       if (!queries.length || round >= 2) return out.replace(/^\s*PESQUISAR:.+$/gim, '').trim() || 'Não consegui concluir a pesquisa.';
       var found = '';
