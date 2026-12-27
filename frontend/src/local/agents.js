@@ -188,7 +188,16 @@
       seconds = 0;
       var out = await Promise.race([stopped, (async function () {
         var message = planning ? { role: 'user', content: text + '\n\nArquivos do projeto:\n' + fileNames(projectId, text) } : await withFiles(projectId, text, 16000);
-        return askSearching(projectId, agent, [{ role: 'system', content: prompt + SEARCH_HINT }].concat(history, [message]), 4000, planning ? 'none' : 'low');
+        if (!planning) return askSearching(projectId, agent, [{ role: 'system', content: prompt + SEARCH_HINT }].concat(history, [message]), 4000, 'low');
+        // o histórico vai como texto: como turnos anteriores, o Diretor imitava os relatos "✅" dos agentes
+        var past = history.map(function (m) { return (m.role === 'user' ? 'Usuário: ' : 'Equipe: ') + m.content.slice(0, 500); }).join('\n');
+        if (past) message.content = 'Conversa anterior (apenas contexto, não copie o formato):\n' + past + '\n\nPedido atual do usuário: ' + message.content;
+        var messages = [{ role: 'system', content: prompt + SEARCH_HINT }, message];
+        var answer = await askSearching(projectId, agent, messages, 4000, 'none');
+        if (!readPlan(answer)) answer = await askSearching(projectId, agent, messages.concat([{ role: 'assistant', content: answer },
+          { role: 'user', content: 'Você não executa nada e não criou nenhum arquivo. Responda de novo SOMENTE com o JSON {"reply":"...","tasks":[...]}, passando o trabalho para a equipe.' }]), 4000, 'none');
+        if (!readPlan(answer)) throw new Error('O Diretor não conseguiu montar as tarefas e nada foi alterado. Envie o pedido de novo.');
+        return answer;
       })()]);
       var plan = agent.agent_type === 'director' && team.length ? readPlan(out) : null;
       if (!plan) return { content: out };
