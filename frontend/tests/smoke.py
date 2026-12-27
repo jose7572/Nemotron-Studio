@@ -155,6 +155,7 @@ with sync_playwright() as p:
     assert out.testzip() is None and out.read('com/A.class') == bytes(range(200)) and len(out.namelist()) == 3, out.namelist()
     step('pastas BP/RP e mod .jar')
 
+    page.get_by_role('button', name='Chat').click()
     with page.expect_download():
         page.get_by_text('Baixar relatório').first.click()
     page.get_by_role('button', name='Debate').click()
