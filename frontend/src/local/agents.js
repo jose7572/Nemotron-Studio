@@ -74,9 +74,9 @@
     return out.join('\n') || 'Nada encontrado.';
   }
   var SEARCH_HINT = ' Se precisar de informação da internet (porque o usuário pediu ou porque você não tem certeza), responda APENAS com até 2 linhas "PESQUISAR: <termos>" e aguarde o resultado.';
-  async function askSearching(pid, agent, messages, maxTokens) {
+  async function askSearching(pid, agent, messages, maxTokens, effort) {
     for (var round = 0; ; round++) {
-      var out = await ask(messages, null, maxTokens);
+      var out = await ask(messages, null, maxTokens, effort);
       var queries = (out.match(/^\s*PESQUISAR:.+$/gim) || []).slice(0, 2).map(function (l) { return l.replace(/^\s*PESQUISAR:\s*/i, '').trim(); });
       if (!queries.length || round >= 2) return out.replace(/^\s*PESQUISAR:.+$/gim, '').trim() || 'Não consegui concluir a pesquisa.';
       var found = '';
@@ -144,25 +144,37 @@
     document.body.append(wait);
     var clock = setInterval(function () {
       label.textContent = agent.name + ' está pensando... ' + (++seconds) + 's';
-      if (seconds >= 180) cancel(new Error('A NVIDIA não respondeu em 3 minutos. Tente de novo.'));
+      if (seconds >= 300) cancel(new Error('A NVIDIA não respondeu em 5 minutos. Os servidores podem estar lotados, tente de novo.'));
     }, 1000);
     var team = d.agents.filter(function (a) { return a.project_id === projectId && a.agent_type !== 'director'; });
     var prompt = system(project, agent);
+    var planning = agent.agent_type === 'director' && team.length > 0;
+    var byRole = {};
+    team.forEach(function (a) { (byRole[a.agent_type] = byRole[a.agent_type] || []).push(a); });
     if (agent.agent_type === 'director') {
       prompt += team.length
-        ? ' Você coordena a equipe e NUNCA executa o trabalho sozinho. Quando o usuário pedir algo, divida em tarefas diferentes e complementares para os agentes abaixo (use todos os que fizerem sentido; agentes da mesma função recebem partes diferentes). ' +
-          'Equipe: ' + JSON.stringify(team.map(function (a) { return { agent_id: a.id, nome: a.name, funcao: ROLES[a.agent_type] }; })) +
-          ' Tarefas de Testador vêm por último e revisam o trabalho dos outros. Responda SOMENTE com JSON válido neste formato: {"reply":"resumo curto da divisão","tasks":[{"agent_id":1,"title":"título","description":"o que fazer"}]}. Se for só conversa ou pergunta, use "tasks":[].'
+        ? ' Você coordena a equipe e NUNCA executa o trabalho sozinho. Quando o usuário pedir algo, divida em NO MÁXIMO 8 tarefas curtas e diferentes (não precisa usar todo mundo). ' +
+          'Equipe disponível (função: quantidade): ' + Object.keys(byRole).map(function (r) { return r + ': ' + byRole[r].length; }).join(', ') +
+          '. Você vê só os nomes dos arquivos; quem executa lê o conteúdo, então cite em cada tarefa os nomes dos arquivos envolvidos. Tarefas de tester e supervisor vêm por último. Responda SOMENTE com JSON válido: {"reply":"resumo curto","tasks":[{"funcao":"programmer","title":"título","description":"até 40 palavras"}]}. Se for só conversa ou pergunta, use "tasks":[].'
         : ' Ainda não há equipe. Se o usuário pedir um trabalho, peça para montar a equipe na aba Agentes e não faça o trabalho.';
     }
     try {
+      if (planning) await unpack(projectId); // abrir pacotes grandes não conta no prazo
+      seconds = 0;
       var out = await Promise.race([stopped, (async function () {
-        return askSearching(projectId, agent, [{ role: 'system', content: prompt + SEARCH_HINT }].concat(history, [await withFiles(projectId, text, 16000)]), 6000);
+        var message = planning ? { role: 'user', content: text + '\n\nArquivos do projeto:\n' + fileNames(projectId, text) } : await withFiles(projectId, text, 16000);
+        return askSearching(projectId, agent, [{ role: 'system', content: prompt + SEARCH_HINT }].concat(history, [message]), 4000, planning ? 'none' : 'low');
       })()]);
       var plan = null, match = out.match(/\{[\s\S]*\}/);
       if (agent.agent_type === 'director' && team.length && match) { try { plan = JSON.parse(match[0]); } catch (e) {} }
       if (!plan || !Array.isArray(plan.tasks)) return { content: out };
-      var tasks = plan.tasks.filter(function (t) { return t && t.title && team.some(function (a) { return a.id === Number(t.agent_id); }); });
+      var turn = {};
+      var tasks = plan.tasks.filter(function (t) { return t && t.title; }).map(function (t) {
+        // reveza entre os agentes da mesma função
+        var list = byRole[t.funcao];
+        if (list) { turn[t.funcao] = (turn[t.funcao] || 0) + 1; t.agent_id = list[(turn[t.funcao] - 1) % list.length].id; }
+        return t;
+      }).filter(function (t) { return team.some(function (a) { return a.id === Number(t.agent_id); }); });
       var lines = tasks.map(function (t) { return '• ' + team.find(function (a) { return a.id === Number(t.agent_id); }).name + ': ' + t.title; });
       return { content: (plan.reply || 'Tarefas divididas.') + (lines.length ? '\n\n' + lines.join('\n') + '\n\n' : ''), tasks: tasks };
     }
@@ -337,6 +349,14 @@
       } catch (e) { skipped.push(f.name); }
     }
     return { text: text, images: images, skipped: skipped.slice(0, 40), all: files.map(pathOf).join('\n').slice(0, 12000) };
+  }
+  // Só os caminhos, com os citados no pedido e os principais primeiro
+  function fileNames(pid, text) {
+    var words = String(text).toLowerCase().match(/[a-zà-ú0-9_]{5,}/g) || [];
+    var rank = function (p) { var l = p.toLowerCase(); return words.some(function (w) { return l.indexOf(w) >= 0; }) ? 0 : /manifest\.json$|entit|\.(js|mcfunction)$/.test(l) ? 1 : /\.(json|java|toml)$/.test(l) ? 2 : 3; };
+    var all = db().files.filter(function (f) { return f.project_id === pid && !f.is_directory && !f.unpacked; }).map(function (f) { return f.path || f.name; })
+      .sort(function (a, b) { return rank(a) - rank(b); }).join('\n');
+    return all.slice(0, 5000) || '(nenhum)';
   }
   // Mensagem do usuário com os arquivos do projeto anexados
   async function withFiles(pid, prompt, limit) {

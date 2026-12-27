@@ -125,7 +125,7 @@ with sync_playwright() as p:
     page.get_by_text('📁 RP · rp.mcpack').wait_for()
     page.get_by_text('📁 functions').click()
     page.get_by_text('a.mcfunction').wait_for()
-    state['plan'] = json.dumps({'reply': 'Dividi', 'tasks': [{'agent_id': ids['programmer'], 'title': 'Pacote', 'description': 'x'}]})
+    state['plan'] = json.dumps({'reply': 'Dividi', 'tasks': [{'funcao': 'programmer', 'title': 'Pacote', 'description': 'x'}]})
     state['reviews'] = 1
     page.get_by_role('button', name='Chat').click()
     box.fill('mude o addon')
