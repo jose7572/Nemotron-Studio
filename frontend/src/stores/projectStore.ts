@@ -15,7 +15,7 @@ interface ProjectState {
 
   // UI State
   sidebarOpen: boolean
-  activeTab: 'chat' | 'agents' | 'tasks' | 'files' | 'builds' | 'settings'
+  activeTab: 'chat' | 'debate' | 'agents' | 'tasks' | 'files' | 'builds' | 'settings'
   selectedAgent: Agent | null
   selectedTask: Task | null
   selectedFile: ProjectFile | null

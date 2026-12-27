@@ -1,0 +1,117 @@
+"""Abre o app compilado (dist/) e percorre o fluxo principal com a NVIDIA simulada."""
+import json, mimetypes, pathlib
+from playwright.sync_api import sync_playwright
+
+DIST = pathlib.Path(__file__).resolve().parent.parent / 'dist'
+PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg=='
+CORS = {'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': '*'}
+state = {'reviews': 0, 'plan': None}
+
+
+def answer(body):
+    text = json.dumps(body['messages'], ensure_ascii=False)
+    last = json.dumps(body['messages'][-1], ensure_ascii=False)
+    if 'Rodada ' in last and 'done' in last:
+        state['reviews'] += 1
+        if state['reviews'] == 1:
+            return json.dumps({'done': False, 'reply': 'falta corrigir', 'tasks': [{'agent_id': state['prog'], 'title': 'Corrigir', 'description': 'x'}]})
+        return json.dumps({'done': True, 'reply': 'pronto', 'tasks': []})
+    if 'conversa da equipe' in text:
+        return 'DIRETOR: não gostei'
+    if 'Sua tarefa: Corrigir' in text:
+        return 'Corrigi.\n<editar caminho="app.js"><buscar>um</buscar><trocar>dois</trocar></editar>'
+    if 'Sua tarefa: Codigo' in text:
+        if 'Resultados da pesquisa' not in text:
+            return 'PESQUISAR: javascript'
+        return 'Fiz.\n<arquivo caminho="app.js">var SEGREDO = "um"</arquivo>'
+    if 'Sua tarefa: Arte' in text:
+        return 'Feito.\nIMAGEM_TRANSPARENTE: a sword'
+    if 'Sua tarefa: Som' in text:
+        return 'Feito.\nSOM: {"nome":"pulo","notas":[{"f":300,"f2":600,"d":0.1}]}'
+    if state['plan']:
+        plan, state['plan'] = state['plan'], None
+        return plan
+    return 'Resumo simulado'
+
+
+def route(r):
+    url = r.request.url
+    if 'nvidia.com' in url or 'duckduckgo' in url or 'wikipedia' in url:
+        if r.request.method == 'OPTIONS':
+            return r.fulfill(status=204, headers=CORS)
+        if 'genai' in url:
+            body = {'artifacts': [{'base64': PNG, 'finishReason': 'SUCCESS'}]}
+        elif 'integrate' in url:
+            body = {'choices': [{'message': {'content': answer(r.request.post_data_json)}}]}
+        else:
+            body = {'query': {'search': [{'title': 't', 'snippet': 's'}]}}
+        return r.fulfill(headers=CORS, content_type='application/json', body=json.dumps(body))
+    if not url.startswith('https://localhost'):
+        return r.abort()
+    path = DIST / url[len('https://localhost/'):].split('?')[0]
+    if not path.is_file():
+        path = DIST / 'index.html'
+    r.fulfill(body=path.read_bytes(), content_type=mimetypes.guess_type(str(path))[0] or 'text/html')
+
+
+with sync_playwright() as p:
+    page = p.chromium.launch().new_page(viewport={'width': 390, 'height': 844}, service_workers='block')
+    errors = []
+    page.on('pageerror', lambda e: errors.append(str(e)))
+    page.on('dialog', lambda d: d.accept())
+    page.route('**/*', route)
+    db = lambda: page.evaluate("JSON.parse(localStorage['nemotron-local-db'])")
+    step = lambda s: print('OK', s, flush=True)
+
+    page.goto('https://localhost/register')
+    for i in range(page.locator('input').count()):
+        field = page.locator('input').nth(i)
+        field.fill('a@b.com' if field.get_attribute('type') == 'email' else 'Senha12345')
+    page.locator('button[type=submit]').click()
+    page.get_by_text('Meus Projetos').wait_for()
+    page.evaluate("localStorage.setItem('nemotron-nvidia-key','nvapi-teste')")
+    page.get_by_role('button', name='Novo Projeto').click()
+    page.get_by_placeholder('Ex: Meu App Mobile').fill('Teste')
+    page.get_by_role('button', name='Criar', exact=True).click()
+    page.get_by_role('heading', name='Teste').click()
+    step('cadastro e projeto')
+
+    page.get_by_role('button', name='Agentes').click()
+    for n in ['1 Designer', '1 Programador', '1 Sound-Maker', '1 Testador', '2 Supervisor']:
+        page.get_by_label(n, exact=True).click()
+    assert page.get_by_label('3 Supervisor', exact=True).count() == 0
+    page.get_by_text('Salvar equipe').click()
+    page.wait_for_timeout(500)
+    ids = {a['agent_type']: a['id'] for a in db()['agents']}
+    state['prog'] = ids['programmer']
+    step('equipe')
+
+    state['plan'] = json.dumps({'reply': 'Dividi', 'tasks': [{'agent_id': ids[k], 'title': t, 'description': 'x'} for k, t in [('programmer', 'Codigo'), ('designer', 'Arte'), ('sound', 'Som')]]})
+    page.get_by_role('button', name='Chat').click()
+    box = page.get_by_placeholder('Digite sua mensagem para o Diretor...')
+    box.fill('faça')
+    page.keyboard.press('Enter')
+    page.get_by_role('button', name='Automático').wait_for()
+    page.evaluate("d=>{const x=JSON.parse(localStorage['nemotron-local-db']);x.projects[0].loop=true;localStorage['nemotron-local-db']=JSON.stringify(x)}", None)
+    page.get_by_role('button', name='Automático').click()
+    page.get_by_text('Baixar relatório').wait_for(timeout=60000)
+    d = db()
+    print([f['path'] for f in d['files']], 'reviews', state['reviews'])
+    assert state['reviews'] == 2
+    content = page.evaluate("""async id=>new Promise(ok=>{const o=indexedDB.open('nemotron-files',1);o.onsuccess=()=>{const r=o.result.transaction('blobs').objectStore('blobs').get(id);r.onsuccess=()=>r.result.text().then(ok)}})""", [f for f in d['files'] if f['path'] == 'app.js'][0]['id'])
+    assert content == 'var SEGREDO = "dois"', content
+    assert not any('SEGREDO' in m['content'] for m in d['messages'])
+    assert any(f['path'] == 'pulo.wav' for f in d['files']) and any(f['path'].endswith('.png') for f in d['files'])
+    assert any('Pesquisei' in m['content'] for m in d['messages'])
+    assert d['tasks'] == []
+    step('arquivos, imagem, som, pesquisa, modo contínuo e relatório')
+
+    with page.expect_download():
+        page.get_by_text('Baixar relatório').click()
+    page.get_by_role('button', name='Debate').click()
+    page.get_by_text('DIRETOR: não gostei').first.wait_for(timeout=15000)
+    page.get_by_role('button', name='Tarefas').click()
+    page.get_by_role('switch').click()
+    assert not db()['projects'][0]['loop']
+    assert not errors, errors
+    step('download, debate e interruptor')

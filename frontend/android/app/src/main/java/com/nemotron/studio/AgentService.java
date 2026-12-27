@@ -32,7 +32,7 @@ public class AgentService extends Service {
         }
         if (wakeLock == null) {
             wakeLock = getSystemService(PowerManager.class).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "nemotron:agents");
-            wakeLock.acquire(60 * 60 * 1000L);
+            wakeLock.acquire(6 * 60 * 60 * 1000L);
         }
         return START_NOT_STICKY;
     }

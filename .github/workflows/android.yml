@@ -29,6 +29,11 @@ jobs:
           key: debug-keystore-v1
       - run: npm ci
       - run: npm run build
+      - name: Teste do app no navegador (IA simulada)
+        run: |
+          pip install playwright
+          python -m playwright install --with-deps chromium
+          python tests/smoke.py
       - run: npx cap sync android
       - run: ./gradlew assembleDebug --no-daemon
         working-directory: frontend/android

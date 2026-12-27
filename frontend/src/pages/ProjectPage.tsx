@@ -39,7 +39,7 @@ setToastSetter((type, message) => {
   // Toasts handled by store or inline
 })
 
-type Tab = 'chat' | 'agents' | 'tasks' | 'files' | 'builds'
+type Tab = 'chat' | 'debate' | 'agents' | 'tasks' | 'files' | 'builds'
 
 const agentStatusColors: Record<string, string> = {
   idle: 'badge-gray',
@@ -120,6 +120,7 @@ export function ProjectPage({ onMount }: { onMount: (id: number) => void }) {
   // Tab configs
   const tabConfigs: Record<Tab, { label: string; icon: React.ComponentType<{ className?: string }> }> = {
     chat: { label: 'Chat', icon: MessageCircle },
+    debate: { label: 'Debate', icon: Users },
     agents: { label: 'Agentes', icon: Users },
     tasks: { label: 'Tarefas', icon: Check },
     files: { label: 'Arquivos', icon: File },
@@ -283,7 +284,7 @@ export function ProjectPage({ onMount }: { onMount: (id: number) => void }) {
       </header>
 
       {/* Tabs */}
-      <div className="flex border-b border-dark-700 flex-shrink-0">
+      <div className="flex border-b border-dark-700 flex-shrink-0 overflow-x-auto">
         {Object.entries(tabConfigs).map(([tab, config]) => (
           <button
             key={tab}
@@ -314,6 +315,7 @@ export function ProjectPage({ onMount }: { onMount: (id: number) => void }) {
             fetchChatHistory={fetchChatHistory}
           />
         )}
+        {activeTab === 'debate' && <DebateTab projectId={projectId} />}
         {activeTab === 'agents' && (
           <AgentsTab projectId={projectId} agents={agents} />
         )}
@@ -423,6 +425,11 @@ function ChatTab({
               )}
               <div className="markdown-content whitespace-pre-wrap">{msg.content}</div>
               {msg.image && <div ref={(el) => el && (window as any).__showImage(el, msg.image)} />}
+              {msg.file && (
+                <button onClick={() => (window as any).__download(msg.file)} className="btn-primary mt-2">
+                  ⬇ Baixar relatório
+                </button>
+              )}
             </div>
             {msg.role === 'user' && (
               <div className="w-8 h-8 rounded-full bg-dark-700 flex items-center justify-center flex-shrink-0">
@@ -455,6 +462,23 @@ function ChatTab({
             disabled={isStreaming}
           />
           <button
+            type="button"
+            aria-label="Gravar áudio"
+            className="btn-ghost px-3"
+            onClick={async () => {
+              const cap = (window as any).Capacitor
+              try {
+                if (!cap?.isNativePlatform?.()) throw new Error('disponível só no app Android')
+                const r = await cap.nativePromise('AgentService', 'listen', {})
+                if (r.text) setChatInput((chatInput ? chatInput + ' ' : '') + r.text)
+              } catch (e: any) {
+                window.alert('Microfone: ' + e.message)
+              }
+            }}
+          >
+            🎤
+          </button>
+          <button
             type="submit"
             disabled={!chatInput.trim() || isStreaming}
             className="btn-primary px-4 disabled:opacity-60"
@@ -464,6 +488,48 @@ function ChatTab({
         </form>
       </div>
     </div>
+  )
+}
+
+function DebateTab({ projectId }: { projectId: number }) {
+  const [, setTick] = useState(0)
+  useEffect(() => {
+    const t = setInterval(() => setTick((n) => n + 1), 2000)
+    return () => clearInterval(t)
+  }, [])
+  const messages: any[] = (window as any).__debate(projectId)
+  return (
+    <div className="space-y-3">
+      <p className="text-xs text-dark-500">Conversa entre os agentes. Somente leitura.</p>
+      {messages.length === 0 && <p className="text-dark-500 text-sm">Ninguém falou nada ainda.</p>}
+      {messages.map((m) => (
+        <div key={m.id} className="rounded-xl px-4 py-2 text-sm bg-dark-800 border border-dark-700 text-dark-200">
+          <p className="text-xs text-dark-400 mb-1">{m.name} • {m.role}</p>
+          <p className="whitespace-pre-wrap">{m.content}</p>
+        </div>
+      ))}
+    </div>
+  )
+}
+
+function LoopSwitch({ projectId }: { projectId: number }) {
+  const [, setTick] = useState(0)
+  const mode = (window as any).__mode(projectId)
+  if (!mode.auto) return null
+  return (
+    <label className="card flex items-center justify-between gap-3">
+      <span>
+        <span className="block text-sm font-medium text-white">Trabalhar até ficar pronto</span>
+        <span className="block text-xs text-dark-500">Revisa e corrige em rodadas (máximo 15)</span>
+      </span>
+      <input
+        type="checkbox"
+        role="switch"
+        className="w-6 h-6"
+        checked={mode.loop}
+        onChange={(e) => { (window as any).__setLoop(projectId, e.target.checked); setTick((n) => n + 1) }}
+      />
+    </label>
   )
 }
 
@@ -501,6 +567,8 @@ function TasksTab({
           <p className="text-dark-500">Delegue e acompanhe o progresso</p>
         </div>
       </div>
+
+      <LoopSwitch projectId={projectId} />
 
       <Card className="animate-fade-in">
         <CardHeader>
@@ -724,6 +792,9 @@ function FilesTab({
                   {file.is_directory ? 'Pasta' : 'Arquivo'}
                 </Badge>
               </div>
+              <button aria-label="Baixar arquivo" onClick={() => (window as any).__download(file.id)} className="text-dark-500 hover:text-white p-1 ml-auto">
+                ⬇
+              </button>
               <button
                 onClick={() => handleDeleteFile(file.id)}
                 className="text-dark-500 hover:text-red-400 p-1"
