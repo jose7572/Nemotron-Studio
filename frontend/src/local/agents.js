@@ -165,9 +165,8 @@
         var message = planning ? { role: 'user', content: text + '\n\nArquivos do projeto:\n' + fileNames(projectId, text) } : await withFiles(projectId, text, 16000);
         return askSearching(projectId, agent, [{ role: 'system', content: prompt + SEARCH_HINT }].concat(history, [message]), 4000, planning ? 'none' : 'low');
       })()]);
-      var plan = null, match = out.match(/\{[\s\S]*\}/);
-      if (agent.agent_type === 'director' && team.length && match) { try { plan = JSON.parse(match[0]); } catch (e) {} }
-      if (!plan || !Array.isArray(plan.tasks)) return { content: out };
+      var plan = agent.agent_type === 'director' && team.length ? readPlan(out) : null;
+      if (!plan) return { content: out };
       var turn = {};
       var tasks = plan.tasks.filter(function (t) { return t && t.title; }).map(function (t) {
         // reveza entre os agentes da mesma função
@@ -349,6 +348,21 @@
       } catch (e) { skipped.push(f.name); }
     }
     return { text: text, images: images, skipped: skipped.slice(0, 40), all: files.map(pathOf).join('\n').slice(0, 12000) };
+  }
+  // Lê o plano do Diretor mesmo quando o JSON vem quebrado ou cortado
+  function readPlan(out) {
+    if (!/"(tasks|reply)"\s*:/.test(out)) return null;
+    var fix = function (j) { return JSON.parse(j.replace(/[\u0000-\u001f]+/g, ' ').replace(/,\s*([}\]])/g, '$1')); };
+    var whole = out.match(/\{[\s\S]*\}/);
+    try { var p = fix(whole[0]); if (Array.isArray(p.tasks)) return p; } catch (e) {}
+    var field = function (from, name) {
+      var m = from.match(new RegExp('"' + name + '"\\s*:\\s*"([\\s\\S]*?)"\\s*(?=,\\s*"\\w+"\\s*:|[}\\]]|$)'));
+      return m ? m[1].replace(/\\n/g, ' ').replace(/\\"/g, '"') : '';
+    };
+    var tasks = out.split(/(?=\{\s*"(?:funcao|agent_id|title)")/).slice(1).map(function (part) {
+      return { funcao: field(part, 'funcao'), agent_id: (part.match(/"agent_id"\s*:\s*"?(\d+)/) || [])[1], title: field(part, 'title'), description: field(part, 'description') };
+    }).filter(function (t) { return t.title && t.description; });
+    return { reply: field(out, 'reply') || (tasks.length ? '' : 'O Diretor respondeu em um formato inválido. Envie o pedido de novo.'), tasks: tasks };
   }
   // Só os caminhos, com os citados no pedido e os principais primeiro
   function fileNames(pid, text) {

@@ -423,7 +423,7 @@ function ChatTab({
                   <span>{new Date(msg.created_at).toLocaleTimeString('pt-BR')}</span>
                 </div>
               )}
-              <div className="markdown-content whitespace-pre-wrap">{msg.content}</div>
+              <div className="markdown-content whitespace-pre-wrap break-words [overflow-wrap:anywhere]">{msg.content}</div>
               {msg.image && <div ref={(el) => el && (window as any).__showImage(el, msg.image)} />}
               {msg.file && (
                 <button onClick={() => (window as any).__download(msg.file)} className="btn-primary mt-2">
