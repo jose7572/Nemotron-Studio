@@ -202,6 +202,8 @@ with sync_playwright() as p:
     page.get_by_role('button', name='Salvar e ligar').click()
     code = page.evaluate("JSON.parse(localStorage['nemotron-telegram']).code")
 
+    page.get_by_text('/start ' + code).wait_for()
+
     def message(n, chat, **kw):
         return {'update_id': n, 'message': {'chat': {'id': chat, 'type': 'private'}, **kw}}
 

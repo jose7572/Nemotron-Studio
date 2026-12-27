@@ -135,12 +135,12 @@
     var token = el('input', { class: 'input', type: 'password', placeholder: 'Token do @BotFather', autocomplete: 'off', style: 'margin-top:8px' });
     var groq = el('input', { class: 'input', type: 'password', placeholder: 'Chave da Groq (para áudio)', autocomplete: 'off', style: 'margin-top:8px' });
     token.value = c.token || ''; groq.value = c.groq || '';
-    var msg = el('p', { class: 'text-sm text-dark-400', style: 'margin-top:12px;white-space:pre-wrap' });
+    var msg = el('p', { class: 'text-sm text-dark-400', style: 'margin-top:12px;white-space:pre-wrap;user-select:text' });
     var clock = setInterval(function () { msg.textContent = status; }, 500);
     msg.textContent = status;
     var button = function (label, cls, fn) { var b = el('button', { type: 'button', class: cls + ' w-full', style: 'margin-top:8px' }, label); b.onclick = fn; return b; };
     box.append(el('h3', { class: 'text-lg font-semibold text-white' }, 'Telegram'),
-      el('p', { class: 'text-sm text-dark-400' }, 'As chaves ficam salvas só neste aparelho.'), token, groq,
+      el('p', { class: 'text-sm text-dark-400' }, 'As chaves ficam salvas só neste aparelho.'), token, groq, msg,
       button('Salvar e ligar', 'btn-primary', function () {
         var t = token.value.trim(), old = load();
         if (!/^\d+:[\w-]+$/.test(t)) { status = 'Cole o token completo, no formato 123456:ABC...'; msg.textContent = status; return; }
