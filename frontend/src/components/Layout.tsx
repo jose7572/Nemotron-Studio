@@ -7,10 +7,15 @@ import { cn } from '../lib/utils'
 export function Layout({ children }: { children?: ReactNode }) {
   const { user, logout } = useAuthStore()
   const location = useLocation()
-  const [sidebarOpen, setSidebarOpen] = useState(true)
-  const [darkMode, setDarkMode] = useState(true)
+  const [sidebarOpen, setSidebarOpen] = useState(() => window.innerWidth >= 1024)
+  const [darkMode, setDarkMode] = useState(() => localStorage.getItem('nemotron-theme') !== 'light')
 
   useEffect(() => {
+    if (window.innerWidth < 1024) setSidebarOpen(false)
+  }, [location.pathname])
+
+  useEffect(() => {
+    localStorage.setItem('nemotron-theme', darkMode ? 'dark' : 'light')
     if (darkMode) {
       document.documentElement.classList.add('dark')
     } else {

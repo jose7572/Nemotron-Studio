@@ -351,3 +351,5 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
       ),
     })),
 }))
+// usado pelos agentes para atualizar a tela
+;(window as any).__store = useProjectStore

@@ -87,12 +87,8 @@ export function ProjectPage({ onMount }: { onMount: (id: number) => void }) {
     fetchChatHistory,
     fetchFiles,
     fetchBuilds,
-    createAgent,
-    updateAgent,
     createTask,
     updateTask,
-    delegateTask,
-    executeAgentTask,
     createFile,
     updateFile,
     deleteFile,
@@ -106,8 +102,6 @@ export function ProjectPage({ onMount }: { onMount: (id: number) => void }) {
 
   const { user } = useAuthStore()
 
-  const [newAgentName, setNewAgentName] = useState('')
-  const [newAgentType, setNewAgentType] = useState('programmer')
   const [newTaskTitle, setNewTaskTitle] = useState('')
   const [newTaskDesc, setNewTaskDesc] = useState('')
   const [chatInput, setChatInput] = useState('')
@@ -115,14 +109,6 @@ export function ProjectPage({ onMount }: { onMount: (id: number) => void }) {
   const [newFilePath, setNewFilePath] = useState('')
   const [newFileContent, setNewFileContent] = useState('')
   const [showFileForm, setShowFileForm] = useState(false)
-  const [agentTypes] = useState([
-    { value: 'director', label: 'Diretor', icon: Users },
-    { value: 'designer', label: 'Designer', icon: Users },
-    { value: 'modeler', label: 'Modelador', icon: Users },
-    { value: 'programmer', label: 'Programador', icon: Users },
-    { value: 'organizer', label: 'Organizador', icon: Users },
-  ])
-
   // Initialize once when projectId changes
   useEffect(() => {
     if (projectId && !initializedRef.current) {
@@ -181,22 +167,6 @@ export function ProjectPage({ onMount }: { onMount: (id: number) => void }) {
     }
   }
 
-  const handleCreateAgent = async (e: React.FormEvent) => {
-    e.preventDefault()
-    if (!newAgentName.trim()) return
-    try {
-      await createAgent(projectId, {
-        name: newAgentName,
-        agent_type: newAgentType,
-        description: `Agente ${newAgentType}`,
-      })
-      setNewAgentName('')
-      await fetchAgents(projectId)
-    } catch (err: unknown) {
-      toast('error', err instanceof Error ? err.message : 'Erro ao criar agente')
-    }
-  }
-
   const handleCreateTask = async (e: React.FormEvent) => {
     e.preventDefault()
     if (!newTaskTitle.trim()) return
@@ -213,25 +183,7 @@ export function ProjectPage({ onMount }: { onMount: (id: number) => void }) {
     }
   }
 
-  const handleDelegateTask = async (agentId: number, description: string) => {
-    if (!description.trim()) return
-    try {
-      await delegateTask(projectId, agentId, description)
-      await fetchTasks(projectId)
-    } catch (err: unknown) {
-      toast('error', err instanceof Error ? err.message : 'Erro ao delegar tarefa')
-    }
-  }
 
-  const handleExecuteTask = async (agentId: number, taskId: number) => {
-    try {
-      await executeAgentTask(projectId, agentId, taskId)
-      await fetchTasks(projectId)
-      await fetchAgents(projectId)
-    } catch (err: unknown) {
-      toast('error', err instanceof Error ? err.message : 'Erro ao executar tarefa')
-    }
-  }
 
   const handleCreateFile = async (e: React.FormEvent) => {
     e.preventDefault()
@@ -363,20 +315,7 @@ export function ProjectPage({ onMount }: { onMount: (id: number) => void }) {
           />
         )}
         {activeTab === 'agents' && (
-          <AgentsTab
-            projectId={projectId}
-            agents={agents}
-            isLoading={isLoadingAgents}
-            newAgentName={newAgentName}
-            setNewAgentName={setNewAgentName}
-            newAgentType={newAgentType}
-            setNewAgentType={setNewAgentType}
-            agentTypes={agentTypes}
-            handleCreateAgent={handleCreateAgent}
-            createAgent={createAgent}
-            fetchAgents={fetchAgents}
-            updateAgent={updateAgent}
-          />
+          <AgentsTab projectId={projectId} agents={agents} />
         )}
         {activeTab === 'tasks' && (
           <TasksTab
@@ -392,8 +331,6 @@ export function ProjectPage({ onMount }: { onMount: (id: number) => void }) {
             createTask={createTask}
             updateTask={updateTask}
             fetchTasks={fetchTasks}
-            handleDelegateTask={handleDelegateTask}
-            handleExecuteTask={handleExecuteTask}
           />
         )}
         {activeTab === 'files' && (
@@ -485,6 +422,7 @@ function ChatTab({
                 </div>
               )}
               <div className="markdown-content whitespace-pre-wrap">{msg.content}</div>
+              {msg.image && <div ref={(el) => el && (window as any).__showImage(el, msg.image)} />}
             </div>
             {msg.role === 'user' && (
               <div className="w-8 h-8 rounded-full bg-dark-700 flex items-center justify-center flex-shrink-0">
@@ -554,8 +492,6 @@ function TasksTab({
   createTask,
   updateTask,
   fetchTasks,
-  handleDelegateTask,
-  handleExecuteTask,
 }: any) {
   return (
     <div className="space-y-6">
@@ -622,21 +558,13 @@ function TasksTab({
                 <p className="text-xs text-dark-500 line-clamp-2">{task.description || 'Sem descrição'}</p>
                 {task.agent_id && (
                   <p className="text-xs text-dark-400 mt-1">
-                    Agente: {agents.find((a: any) => a.id === task.agent_id)?.name || 'Não atribuído'}
+                    Agentes: {(task.agent_ids || [task.agent_id]).map((i: number) => agents.find((a: any) => a.id === i)?.name).join(', ')}
                   </p>
                 )}
               </div>
               <div className="flex items-center gap-2">
                 {task.status === 'pending' && (
-                  <button
-                    onClick={() => {
-                      const agent = agents.find((a: any) => a.agent_type === 'director')
-                      if (agent) {
-                        handleDelegateTask(agent.id, task.title || '')
-                      }
-                    }}
-                    className="btn-primary px-3 py-1.5 text-xs"
-                  >
+                  <button onClick={() => (window as any).__delegate(projectId, task)} className="btn-primary px-3 py-1.5 text-xs">
                     Delegar
                   </button>
                 )}
@@ -655,17 +583,18 @@ function TasksTab({
                     <AlertCircle className="w-4 h-4" />
                   </button>
                 )}
-                <button
-                  onClick={() => {
-                    const agent = agents.find((a: any) => a.agent_type === 'director')
-                    if (agent && task.id) {
-                      handleExecuteTask(agent.id, task.id)
-                    }
-                  }}
-                  className="text-dark-400 hover:text-blue-400 p-1.5"
-                >
+                <button onClick={() => (window as any).__delegate(projectId, task)} className="text-dark-400 hover:text-blue-400 p-1.5">
                   <Play className="w-4 h-4" />
                 </button>
+                {(task.status === 'pending' || task.status === 'failed') && (
+                  <button
+                    aria-label="Apagar tarefa"
+                    onClick={() => (window as any).__del('tasks', task.id, projectId)}
+                    className="text-dark-400 hover:text-red-400 p-1.5"
+                  >
+                    <Trash2 className="w-4 h-4" />
+                  </button>
+                )}
               </div>
             </div>
           ))
@@ -703,6 +632,9 @@ function FilesTab({
           className="btn-primary flex items-center gap-2"
         >
           <Plus className="w-4 h-4" /> Novo Arquivo
+        </button>
+        <button onClick={() => (window as any).__upload(projectId)} className="btn-primary">
+          ⬆ Enviar
         </button>
       </div>
 
@@ -907,125 +839,37 @@ function BuildsTab({
   )
 }
 
-function AgentsTab({
-  projectId,
-  agents,
-  isLoading,
-  newAgentName,
-  setNewAgentName,
-  newAgentType,
-  setNewAgentType,
-  agentTypes,
-  handleCreateAgent,
-  createAgent,
-  fetchAgents,
-  updateAgent,
-}: any) {
+function AgentsTab({ projectId, agents }: any) {
   return (
     <div className="space-y-6">
-      <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4">
-        <div>
-          <h2 className="text-xl font-bold text-white">Agentes</h2>
-          <p className="text-dark-500">Gerencie os 7 agentes do projeto</p>
-        </div>
-        <button
-          onClick={() => {}}
-          className="btn-primary flex items-center gap-2"
-        >
-          <Plus className="w-4 h-4" /> Novo Agente
-        </button>
+      <div>
+        <h2 className="text-xl font-bold text-white">Agentes</h2>
+        <p className="text-dark-500">Monte a equipe do projeto</p>
       </div>
 
-      <Card className="animate-fade-in">
-        <CardHeader>
-          <CardTitle>Criar Agente</CardTitle>
-        </CardHeader>
-        <CardContent className="grid grid-cols-1 md:grid-cols-3 gap-4 items-end">
-          <div className="space-y-2">
-            <label className="label">Nome</label>
-            <input
-              type="text"
-              className="input"
-              placeholder="Nome do agente"
-              value={newAgentName}
-              onChange={(e) => setNewAgentName(e.target.value)}
-            />
-          </div>
-          <div className="space-y-2">
-            <label className="label">Tipo</label>
-            <select
-              className="input"
-              value={newAgentType}
-              onChange={(e) => setNewAgentType(e.target.value)}
-            >
-              {agentTypes.map((t: any) => (
-                <option key={t.value} value={t.value}>
-                  {t.label}
-                </option>
-              ))}
-            </select>
-          </div>
-          <button
-            onClick={handleCreateAgent}
-            className="btn-primary py-3 w-full"
-          >
-            Criar Agente
-          </button>
-        </CardContent>
-      </Card>
+      <div
+        key={agents.map((a: any) => a.id + a.name).join()}
+        ref={(el) => el && (window as any).__team(el, projectId)}
+      />
 
-      <div className="space-y-3">
-        {agents.length === 0 ? (
-          <div className="text-center py-8 text-dark-500">
-            <Users className="w-12 h-12 mx-auto mb-3 text-dark-600" />
-            <p>Nenhum agente criado ainda</p>
-          </div>
-        ) : (
-          agents.map((agent: any) => (
-            <div
-              key={agent.id}
-              className={cn(
-                'flex items-center justify-between p-3 rounded-lg border bg-dark-800/50',
-                agent.status === 'working' ? 'border-primary-500/30' : 'border-dark-700'
-              )}
-            >
-              <div className="flex items-center gap-3">
-                <div className="w-10 h-10 rounded-lg bg-dark-700 flex items-center justify-center">
-                  <AgentIcon type={agent.agent_type} className="w-5 h-5" />
-                </div>
-                <div>
-                  <p className="text-sm font-medium text-white">{agent.name}</p>
-                  <p className="text-xs text-dark-500 capitalize">{agent.agent_type}</p>
-                </div>
-              </div>
-              <div className="flex items-center gap-2">
-                <Badge variant={(agentStatusColors[agent.status] || 'default') as any} className="text-xs">
-                  {agent.status}
-                </Badge>
-                {agent.status === 'working' && (
-                  <button
-                    className="text-dark-400 hover:text-primary-400 p-1.5"
-                  >
-                    <Play className="w-4 h-4" />
-                  </button>
-                )}
-                {agent.current_task_id && (
-                  <button
-                    className="text-dark-400 hover:text-blue-400 p-1.5"
-                  >
-                    <Check className="w-4 h-4" />
-                  </button>
-                )}
-                <button
-                  className="text-dark-400 hover:text-red-400 p-1.5"
-                  onClick={() => {}}
-                >
-                  <Edit className="w-4 h-4" />
-                </button>
-              </div>
+      <div className="space-y-2">
+        {agents.map((agent: any) => (
+          <div key={agent.id} className="flex items-center justify-between p-3 rounded-lg border bg-dark-800/50 border-dark-700">
+            <div>
+              <p className="text-sm font-medium text-white">{agent.name}</p>
+              <p className="text-xs text-dark-500">{agent.agent_type}</p>
             </div>
-          ))
-        )}
+            {agent.agent_type !== 'director' && (
+              <button
+                aria-label="Apagar agente"
+                onClick={() => (window as any).__del('agents', agent.id, projectId)}
+                className="text-dark-400 hover:text-red-400 p-1.5"
+              >
+                <Trash2 className="w-4 h-4" />
+              </button>
+            )}
+          </div>
+        ))}
       </div>
     </div>
   )

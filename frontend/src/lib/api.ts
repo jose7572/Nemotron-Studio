@@ -3,6 +3,7 @@ import { getAuthToken, clearAuth } from '../stores/authStore'
 
 const api = axios.create({
   baseURL: '/api',
+  adapter: (config) => (window as any).__localApi(config),
   headers: {
     'Content-Type': 'application/json',
   },

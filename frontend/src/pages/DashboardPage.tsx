@@ -198,6 +198,12 @@ function ProjectCard({ project, onClick }: { project: any; onClick: () => void }
           Tarefas: {project.task_count || 0}
         </span>
       </div>
+      <button
+        onClick={(e) => { e.stopPropagation(); (window as any).__delProject(project.id, project.name) }}
+        className="text-dark-400 hover:text-red-400 text-sm mt-3"
+      >
+        🗑 Apagar projeto
+      </button>
       </Card>
     </div>
   )

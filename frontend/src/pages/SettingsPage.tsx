@@ -200,6 +200,14 @@ export function SettingsPage() {
         </CardContent>
       </Card>
 
+      <Card>
+        <CardContent className="p-4">
+          <button onClick={() => (window as any).__nvidiaKey()} className="btn-primary w-full">
+            API Key da NVIDIA (Nemotron 3.5 Super VL)
+          </button>
+        </CardContent>
+      </Card>
+
       {/* Logout */}
       <Card>
         <CardContent className="p-4">

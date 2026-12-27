@@ -173,4 +173,15 @@
   .scrollbar-hide::-webkit-scrollbar {
     display: none;
   }
-}
+}html:not(.dark){color-scheme:light}
+html:not(.dark) body,html:not(.dark) .bg-dark-950{background-color:#f1f5f9;color:#0f172a}
+html:not(.dark) [class*="bg-dark-900"],html:not(.dark) .card{background-color:#fff}
+html:not(.dark) [class*="bg-dark-800"],html:not(.dark) .bg-dark-700{background-color:#e2e8f0}
+html:not(.dark) [class*="border-dark-"]{border-color:#cbd5e1}
+html:not(.dark) .text-white:not(svg):not([class*="bg-primary"]):not(.btn-primary):not(.btn-danger),
+html:not(.dark) .text-dark-50,html:not(.dark) .text-dark-200,html:not(.dark) .text-dark-300{color:#0f172a}
+html:not(.dark) .text-dark-400,html:not(.dark) .text-dark-500,html:not(.dark) .label,html:not(.dark) .sidebar-link:not(.text-red-400),html:not(.dark) .tab:not(.tab-active){color:#475569}
+html:not(.dark) .sidebar-link-active{color:#0369a1}
+html:not(.dark) .input{background-color:#fff;color:#0f172a;border-color:#94a3b8}
+html:not(.dark) .btn-ghost{color:#334155}
+html:not(.dark) .sidebar-link:hover,html:not(.dark) .btn-ghost:hover{background-color:#e2e8f0;color:#0f172a}
