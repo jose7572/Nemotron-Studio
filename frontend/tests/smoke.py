@@ -195,7 +195,7 @@ with sync_playwright() as p:
     assert not errors, errors
     step('download, debate e interruptor')
 
-    page.goto('https://localhost/settings')
+    page.evaluate("history.pushState({}, '', '/settings'); dispatchEvent(new PopStateEvent('popstate'))")
     page.get_by_role('button', name='Conectar ao Telegram').click()
     page.get_by_placeholder('Token do @BotFather').fill('123:abc')
     page.get_by_placeholder('Chave da Groq (para áudio)').fill('gsk_teste')
