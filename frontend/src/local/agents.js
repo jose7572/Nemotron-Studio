@@ -573,6 +573,25 @@
     var blob;
     try { blob = f.unpacked ? await rebuild(f) : await getBlob(f); }
     catch (e) { window.alert('Não consegui preparar o arquivo: ' + e.message); return; }
+    await deliver(f.name, f.mime_type, blob);
+  };
+  window.__downloadAll = async function (pid) {
+    var d = db(), project = d.projects.find(function (p) { return p.id === pid; });
+    var files = d.files.filter(function (f) { return f.project_id === pid && !f.is_directory && !/^relatorio-\d+\.html$/.test(f.name); });
+    var packs = files.filter(function (f) { return f.unpacked; }).map(function (f) { return pathOf(f) + '/'; });
+    files = files.filter(function (f) { return !packs.some(function (p) { return pathOf(f).indexOf(p) === 0; }); });
+    if (!files.length) { window.alert('Este projeto não tem arquivos.'); return; }
+    var zip;
+    try {
+      var items = [];
+      for (var f of files) items.push({ name: pathOf(f), blob: f.unpacked ? await rebuild(f) : await getBlob(f) });
+      zip = await makeZip(items);
+    } catch (e) { window.alert('Não consegui compactar os arquivos: ' + e.message); return; }
+    var name = String((project || {}).name || 'projeto').replace(/[^\p{L}\p{N} ._-]+/gu, '').trim() || 'projeto';
+    await deliver(name + '.zip', 'application/zip', zip);
+  };
+  async function deliver(filename, mime, blob) {
+    var f = { name: filename, mime_type: mime };
     if (!isNative()) { var a = el('a', { href: URL.createObjectURL(blob), download: f.name }); document.body.append(a); a.click(); a.remove(); return; }
     try {
       var url = await new Promise(function (ok, no) { var r = new FileReader(); r.onload = function () { ok(r.result); }; r.onerror = no; r.readAsDataURL(blob); });

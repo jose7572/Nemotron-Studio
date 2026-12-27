@@ -741,7 +741,10 @@ function FilesTab({
 }: any) {
   return (
     <div className="space-y-6">
-      <div className="flex items-center justify-between">
+      <button onClick={() => (window as any).__downloadAll(projectId)} className="btn-primary w-full">
+        ⬇ Baixar tudo (.zip)
+      </button>
+      <div className="flex items-center justify-between gap-2">
         <h2 className="text-xl font-bold text-white">Arquivos</h2>
         <button
           onClick={() => setShowFileForm(true)}

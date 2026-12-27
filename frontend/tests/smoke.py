@@ -155,6 +155,14 @@ with sync_playwright() as p:
     assert out.testzip() is None and out.read('com/A.class') == bytes(range(200)) and len(out.namelist()) == 3, out.namelist()
     step('pastas BP/RP e mod .jar')
 
+    with page.expect_download() as got:
+        page.get_by_text('Baixar tudo (.zip)').click()
+    out = zipfile.ZipFile(got.value.path())
+    names = out.namelist()
+    assert out.testzip() is None and 'mod.jar' in names and 'm.mcaddon' in names, names
+    assert not any(n.startswith(('mod.jar/', 'm.mcaddon/', 'relatorio-')) for n in names), names
+    step('baixar tudo em zip')
+
     page.get_by_role('button', name='Chat').click()
     with page.expect_download():
         page.get_by_text('Baixar relatório').first.click()
