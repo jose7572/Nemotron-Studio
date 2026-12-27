@@ -58,7 +58,7 @@
 
   // Resposta longa: se vier cortada, pede a continuação e emenda
   var MAX_PARTS = 6;
-  function unfinished(text) { return /<(arquivo|editar) /.test(text.replace(TAGS, '')); }
+  function unfinished(text) { return /<(arquivo|editar|textura) /.test(text.replace(TAGS, '').replace(TEXTURE, '')); }
   function join(a, b) {
     b = b.replace(/^\s*```[\w-]*\n/, '');
     var open = b.match(/^\s*<(arquivo|editar) caminho="[^"]+">/);
@@ -473,6 +473,36 @@
   function attach(pid, agentId, content, field, id) {
     var d = db(); post(d, pid, agentId, content); d.messages[d.messages.length - 1][field] = id; save(d);
   }
+  // Texturas em pixel art: o designer escreve a grade de cores e o app monta o PNG
+  var TEXTURE = /<textura caminho="([^"]+)">([\s\S]*?)<\/textura>/g;
+  function paintTexture(body) {
+    var colors = {}, rows = [];
+    body.split('\n').map(function (l) { return l.trim(); }).filter(Boolean).forEach(function (l) {
+      var c = l.match(/^(\S)\s*=\s*(#[0-9a-f]{8}|#[0-9a-f]{6}|transparente)$/i);
+      if (c) colors[c[1]] = c[2]; else if (l.indexOf('```') !== 0) rows.push(l.replace(/\s+/g, ''));
+    });
+    var w = Math.min(64, Math.max.apply(null, [0].concat(rows.map(function (r) { return r.length; })))), h = Math.min(64, rows.length);
+    if (!w || !h || !Object.keys(colors).length) throw new Error('grade de pixels inválida');
+    var canvas = el('canvas'); canvas.width = w; canvas.height = h;
+    var ctx = canvas.getContext('2d');
+    for (var y = 0; y < h; y++) for (var x = 0; x < w; x++) {
+      var color = colors[rows[y][x]];
+      if (color && color.charAt(0) === '#') { ctx.fillStyle = color; ctx.fillRect(x, y, 1, 1); }
+    }
+    return new Promise(function (ok) { canvas.toBlob(ok, 'image/png'); });
+  }
+  async function addTextures(pid, agent, text, changes) {
+    for (var m of Array.from(text.matchAll(TEXTURE))) {
+      var path = m[1].replace(/^[./]+/, '').trim();
+      try {
+        var existed = db().files.some(function (f) { return f.project_id === pid && (f.path || f.name) === path; });
+        var id = await putFile(pid, path, await paintTexture(m[2]), 'image/png');
+        changes.push({ path: path, action: existed ? 'alterado' : 'criado', by: agent.name, note: 'textura em pixel art' });
+        attach(pid, agent.id, '🖼️ ' + path, 'image', id);
+      } catch (e) { var d = db(); post(d, pid, agent.id, '⚠️ Não consegui criar a textura ' + path + ': ' + e.message); save(d); }
+      refresh(pid);
+    }
+  }
   async function addImages(pid, agent, text, changes) {
     var lines = (text.match(/^\W*IMAGEM(_TRANSPARENTE)?\W*:.+$/gim) || []).slice(0, 2);
     for (var line of lines) {
@@ -560,7 +590,7 @@
       done.push(path + ' (' + action + ', +' + diff.added.length + ' −' + diff.removed.length + ')');
       refresh(pid);
     }
-    var rest = out.replace(TAGS, '').replace(/<(arquivo|editar) [\s\S]*$/, function () { errors.push('resposta cortada: um arquivo ficou incompleto e não foi salvo'); return ''; })
+    var rest = out.replace(TAGS, '').replace(TEXTURE, '').replace(/<(arquivo|editar|textura) [\s\S]*$/, function () { errors.push('resposta cortada: um arquivo ficou incompleto e não foi salvo'); return ''; })
       .replace(/```[\s\S]*?(```|$)/g, '').replace(/^\s*(IMAGEM(_TRANSPARENTE)?|SOM):.*$/gim, '').replace(/\n{3,}/g, '\n\n').trim();
     return { text: rest.slice(0, 900) + (done.length ? '\n\n📝 ' + done.join('\n📝 ') : '') + (errors.length ? '\n\n⚠️ ' + errors.join('\n⚠️ ') : '') };
   }
@@ -683,7 +713,7 @@
     if (!blob) return;
     var audio = /^audio\//.test(blob.type);
     host.replaceChildren(audio ? el('audio', { src: URL.createObjectURL(blob), controls: '', style: 'max-width:100%;margin-top:8px' })
-      : el('img', { src: URL.createObjectURL(blob), alt: 'Imagem gerada', style: 'max-width:100%;border-radius:8px;margin-top:8px' }),
+      : el('img', { src: URL.createObjectURL(blob), alt: 'Imagem gerada', style: (blob.size < 20000 ? 'width:192px;image-rendering:pixelated;' : '') + 'max-width:100%;border-radius:8px;margin-top:8px' }),
       el('button', { type: 'button', class: 'btn-ghost text-sm', onclick: function () { window.__download(id); } }, ['⬇ Baixar']));
   };
 
@@ -716,7 +746,7 @@
         if (!a || !project) continue;
         var before = ((batch && (d.batches[task.batch] || {}).outputs) || []).concat(outputs);
         wait = pill(a.name + ' trabalhando em "' + task.title + '"...');
-        var draws = a.agent_type === 'designer' ? ' Você consegue gerar imagens. Se a tarefa pedir arte, ícone, textura, logo ou qualquer imagem, inclua no fim até 2 linhas no formato "IMAGEM: <descrição detalhada em inglês>", ou "IMAGEM_TRANSPARENTE: <...>" para fundo transparente.' :
+        var draws = a.agent_type === 'designer' ? ' Para TEXTURA ou ícone de jogo, mod ou addon, NÃO use o gerador de imagens: desenhe os pixels você mesmo, um bloco por textura, assim:\n<textura caminho="pasta/textures/items/nome.png">\n.=transparente\na=#aee6ff\nb=#3a7bd5\n......aa........\n(uma linha por linha de pixels, todas com a mesma largura)\n</textura>\nUse 16x16 para itens e blocos (no máximo 64x64), no caminho exato que os arquivos do projeto esperam. Só para ilustrações grandes (arte, capa, logo) inclua no fim até 2 linhas no formato "IMAGEM: <descrição detalhada em inglês>", ou "IMAGEM_TRANSPARENTE: <...>" para fundo transparente.' :
           a.agent_type === 'sound' ? ' Você cria efeitos sonoros sintetizados. Para cada som escreva uma única linha: SOM: {"nome":"pulo","notas":[{"f":300,"f2":700,"d":0.15,"onda":"square","v":0.4}]}' : '';
         draws += FILE_HINT + SEARCH_HINT;
         var out = await askSearching(pid, a, [{ role: 'system', content: system(project, a) + draws },
@@ -726,7 +756,7 @@
         var changes = [], result = await applyFiles(pid, a, out, changes);
         outputs.push('— ' + a.name + ' —\n' + result.text);
         d = db(); post(d, pid, a.id, '✅ ' + task.title + '\n\n' + result.text); save(d); refresh(pid);
-        if (a.agent_type === 'designer') await addImages(pid, a, out, changes);
+        if (a.agent_type === 'designer') { await addTextures(pid, a, out, changes); await addImages(pid, a, out, changes); }
         if (a.agent_type === 'sound') await addSounds(pid, a, out, changes);
         d = db();
         if (d.batches && d.batches[task.batch]) { var bc = d.batches[task.batch]; bc.changes = (bc.changes || []).concat(changes); save(d); }
