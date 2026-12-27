@@ -168,6 +168,11 @@ with sync_playwright() as p:
         page.get_by_text('Baixar relatório').first.click()
     page.get_by_role('button', name='Debate').click()
     page.get_by_text('DIRETOR: não gostei').first.wait_for(timeout=15000)
+    page.get_by_role('button', name='3D', exact=True).click()
+    page.wait_for_timeout(1500)
+    page.mouse.move(200, 300); page.mouse.down(); page.mouse.move(300, 340); page.mouse.up()
+    page.get_by_role('button', name='✕ Fechar').click()
+    assert page.locator('#office3d').count() == 0
     page.get_by_role('button', name='Tarefas').click()
     page.get_by_role('switch').click()
     assert not db()['projects'][0]['loop']

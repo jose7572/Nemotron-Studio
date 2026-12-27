@@ -6,6 +6,7 @@ import './index.css'
 // Backend local (o APK não tem servidor) e agentes da NVIDIA
 // @ts-ignore
 import './local/agents.js'
+import './local/office.js'
 // @ts-ignore
 import './local/api.js'
 

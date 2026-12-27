@@ -500,7 +500,10 @@ function DebateTab({ projectId }: { projectId: number }) {
   const messages: any[] = (window as any).__debate(projectId)
   return (
     <div className="space-y-3">
-      <p className="text-xs text-dark-500">Conversa entre os agentes. Somente leitura.</p>
+      <div className="flex items-center justify-between gap-2">
+        <p className="text-xs text-dark-500">Conversa entre os agentes. Somente leitura.</p>
+        <button onClick={() => (window as any).__office(projectId)} className="btn-primary">3D</button>
+      </div>
       {messages.length === 0 && <p className="text-dark-500 text-sm">Ninguém falou nada ainda.</p>}
       {messages.map((m) => (
         <div key={m.id} className="rounded-xl px-4 py-2 text-sm bg-dark-800 border border-dark-700 text-dark-200">

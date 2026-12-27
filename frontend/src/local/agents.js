@@ -640,9 +640,33 @@
   };
 
   // Debate entre os agentes, com limite próprio para não atrasar o trabalho
-  var talks = [], talking = Promise.resolve();
-  function say(pid, agent, text) {
-    var d = db(); (d.debate = d.debate || []).push({ id: ++d.seq, project_id: pid, name: agent.name, role: ROLES[agent.agent_type], content: text, created_at: new Date().toISOString() });
+  var talks = [], talking = Promise.resolve(), working = {}, nextChat = 0;
+  window.__officeData = function (pid) {
+    var d = db();
+    return {
+      agents: d.agents.filter(function (a) { return a.project_id === pid; }).map(function (a) { return { id: a.id, name: a.name, agent_type: a.agent_type, role: ROLES[a.agent_type] || a.agent_type }; }),
+      working: working,
+      talk: (d.debate || []).filter(function (m) { return m.project_id === pid; }).slice(-20)
+    };
+  };
+  // Conversa de corredor: no máximo 1 pedido a cada 3 minutos, só com o escritório aberto e ninguém trabalhando
+  window.__officeChat = function (pid) {
+    if (!nextChat) nextChat = Date.now() + 20000;
+    if (Date.now() < nextChat || Object.keys(working).length || !getKey() || used() > 5) return;
+    var d = db(), project = d.projects.find(function (p) { return p.id === pid; });
+    var team = d.agents.filter(function (a) { return a.project_id === pid && a.agent_type !== 'director'; });
+    if (!project || team.length < 2) return;
+    nextChat = Date.now() + 180000;
+    var a = team.splice(Math.floor(Math.random() * team.length), 1)[0], b = team[Math.floor(Math.random() * team.length)];
+    ask([{ role: 'user', content: 'Projeto "' + project.name + '". Escreva uma conversa curta e descontraída no escritório entre ' + a.name + ' (' + ROLES[a.agent_type] + ') e ' + b.name + ' (' + ROLES[b.agent_type] + '). Exatamente 2 linhas, uma fala de cada, sem nomes, até 15 palavras cada.' }], null, 200, 'none')
+      .then(function (out) {
+        var lines = out.split('\n').map(function (l) { return l.trim(); }).filter(Boolean);
+        if (lines[0]) say(pid, a, lines[0]);
+        if (lines[1]) say(pid, b, lines[1]);
+      }).catch(console.error);
+  };
+  function say(pid, agent, text, complaint) {
+    var d = db(); (d.debate = d.debate || []).push({ id: ++d.seq, project_id: pid, agent_id: agent.id, complaint: !!complaint, name: agent.name, role: ROLES[agent.agent_type], content: text, created_at: new Date().toISOString() });
     d.debate = d.debate.slice(-300); save(d);
   }
   function canTalk() {
@@ -660,10 +684,18 @@
       var critic = pool[Math.floor(Math.random() * pool.length)];
       var opinion = await ask([{ role: 'system', content: system(project, critic) + ' Você está numa conversa da equipe. Comente em até 3 frases o trabalho do colega. Seja sincero: elogie, sugira ideias ou reclame. Se for um problema sério que o Diretor precisa saber, comece com "DIRETOR:".' },
         { role: 'user', content: author.name + ' fez:\n' + work.slice(0, 4000) }], null, 600, 'none');
-      say(pid, critic, opinion);
       var serious = /^\W*DIRETOR/i.test(opinion);
+      say(pid, critic, opinion, serious);
       d = db();
       if (serious && d.batches && d.batches[batchId]) { d.batches[batchId].notes.push(critic.name + ' sobre ' + author.name + ': ' + opinion); save(d); }
+      var boss = db().agents.find(function (a) { return a.project_id === pid && a.agent_type === 'director'; });
+      if (serious && boss && canTalk()) {
+        var verdict = await ask([{ role: 'system', content: system(project, boss) + ' Um agente veio à sua sala reclamar do trabalho de um colega. Decida em até 2 frases o que fazer: mandar corrigir (diga o quê) ou deixar como está (diga por quê).' },
+          { role: 'user', content: critic.name + ' reclamou de ' + author.name + ': ' + opinion + '\n\nTrabalho:\n' + work.slice(0, 2000) }], null, 600, 'none');
+        say(pid, boss, verdict);
+        d = db();
+        if (d.batches && d.batches[batchId]) { d.batches[batchId].notes.push('Decisão do Diretor: ' + verdict); save(d); }
+      }
       if (canTalk()) say(pid, author, await ask([{ role: 'system', content: system(project, author) + ' Você está numa conversa da equipe. Responda ao colega em até 2 frases: concorde ou defenda seu trabalho.' },
         { role: 'user', content: 'Seu trabalho:\n' + work.slice(0, 2000) + '\n\n' + critic.name + ' disse: ' + opinion }], null, 600, 'none'));
     }).catch(console.error);
@@ -746,6 +778,7 @@
         if (!a || !project) continue;
         var before = ((batch && (d.batches[task.batch] || {}).outputs) || []).concat(outputs);
         wait = pill(a.name + ' trabalhando em "' + task.title + '"...');
+        working[a.id] = task.title;
         var draws = a.agent_type === 'designer' ? ' Para TEXTURA ou ícone de jogo, mod ou addon, NÃO use o gerador de imagens: desenhe os pixels você mesmo, um bloco por textura, assim:\n<textura caminho="pasta/textures/items/nome.png">\n.=transparente\na=#aee6ff\nb=#3a7bd5\n......aa........\n(uma linha por linha de pixels, todas com a mesma largura)\n</textura>\nUse 16x16 para itens e blocos (no máximo 64x64), no caminho exato que os arquivos do projeto esperam. Só para ilustrações grandes (arte, capa, logo) inclua no fim até 2 linhas no formato "IMAGEM: <descrição detalhada em inglês>", ou "IMAGEM_TRANSPARENTE: <...>" para fundo transparente.' :
           a.agent_type === 'sound' ? ' Você cria efeitos sonoros sintetizados. Para cada som escreva uma única linha: SOM: {"nome":"pulo","notas":[{"f":300,"f2":700,"d":0.15,"onda":"square","v":0.4}]}' : '';
         draws += FILE_HINT + SEARCH_HINT;
@@ -760,6 +793,7 @@
         if (a.agent_type === 'sound') await addSounds(pid, a, out, changes);
         d = db();
         if (d.batches && d.batches[task.batch]) { var bc = d.batches[task.batch]; bc.changes = (bc.changes || []).concat(changes); save(d); }
+        delete working[a.id];
         debate(pid, a, result.text, task.batch);
       }
       if (!outputs.length) throw new Error('A tarefa está sem agente. Toque em ▶ e escolha um.');
@@ -770,6 +804,7 @@
       await finishBatch(pid, task.batch);
     } catch (e) {
       if (wait) wait.remove();
+      ids.forEach(function (i) { delete working[i]; });
       setTask(taskId, { status: 'failed' });
       var tries = (task.tries || 0) + 1;
       if (task.auto && window.__mode(pid).loop && tries < 3) {
