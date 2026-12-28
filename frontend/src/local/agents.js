@@ -22,7 +22,10 @@
   }
   var calls = [], RPM = 30;
   var used = function () { calls = calls.filter(function (t) { return Date.now() - t < 60000; }); return calls.length; };
+  var nextAt = 0, GAP = 1500; // espaça os pedidos: rajadas pioram a instabilidade
   async function slot() {
+    var at = Math.max(Date.now(), nextAt); nextAt = at + GAP;
+    if (at > Date.now()) await sleep(at - Date.now());
     while (used() >= RPM) await sleep(61000 - (Date.now() - calls[0]));
     calls.push(Date.now());
   }
@@ -41,7 +44,12 @@
         if (attempt < 3) { await sleep(5000 * attempt); continue; }
         throw new Error('Sem resposta da NVIDIA. Verifique a internet. (' + e.message + ')');
       }
-      if ((res.status === 429 || res.status >= 500) && attempt < (res.status === 503 ? 8 : 5)) { await sleep(Math.min(15000 * attempt, 60000)); continue; }
+      if ((res.status === 429 || res.status >= 500) && attempt < (res.status === 503 ? 8 : 5)) {
+        var delay = Math.min(15000 * attempt, 60000), job = messages[0].job;
+        if (res.status === 503 && attempt === 3) messages = withoutImages(messages);
+        if (job && job.notify) job.notify('NVIDIA instável, tentando de novo em ' + delay / 1000 + ' s (' + attempt + ')');
+        await sleep(delay); continue;
+      }
       break;
     }
     var status = res.status, data = res.data;
@@ -56,6 +64,17 @@
     if (!part) return text.trim();
     part.cut = choice.finish_reason === 'length';
     return text; // sem cortar espaços, para emendar a continuação
+  }
+
+  // Com o servidor instável, as imagens deixam o pedido pesado: segue só com o texto
+  function withoutImages(messages) {
+    var job = messages[0].job;
+    var light = messages.map(function (m) {
+      if (!Array.isArray(m.content)) return m;
+      return { role: m.role, content: m.content.filter(function (c) { return c.type === 'text'; }).map(function (c) { return c.text; }).join('\n') + '\n\n(As imagens não puderam ser enviadas agora. Não afirme que as viu.)' };
+    });
+    if (job) Object.defineProperty(light[0], 'job', { value: job, configurable: true });
+    return light;
   }
 
   // Resposta longa: se vier cortada, pede a continuação e emenda
@@ -154,6 +173,12 @@
       (agent.agent_type === 'tester' || agent.agent_type === 'supervisor' ? ' Revise com rigor o código e analise as imagens anexadas, dizendo se estão boas. Você não executa código, apenas revisa: não afirme que testou rodando.' : '');
   };
 
+  var plain = function (s) { return String(s || '').toLowerCase().normalize('NFD').replace(/[^a-z]/g, ''); };
+  function roleOf(name) {
+    var n = plain(name).replace(/s$/, '');
+    return Object.keys(ROLES).find(function (r) { return n === r || n === plain(ROLES[r]); }) || n;
+  }
+
   window.__chat = async function (projectId, agentId, text) {
     background(true);
     try { return await chat(projectId, agentId, text); } finally { background(false); }
@@ -206,8 +231,8 @@
       var turn = {};
       var tasks = plan.tasks.filter(function (t) { return t && t.title && !/^\s*(distribuir|dividir|delegar)\b.*(tarefa|trabalho|equipe|agente)/i.test(t.title); }).map(function (t) {
         // reveza entre os agentes da mesma função
-        var list = byRole[t.funcao];
-        if (list) { turn[t.funcao] = (turn[t.funcao] || 0) + 1; t.agent_id = list[(turn[t.funcao] - 1) % list.length].id; }
+        var role = roleOf(t.funcao), list = byRole[role];
+        if (list) { turn[role] = (turn[role] || 0) + 1; t.agent_id = list[(turn[role] - 1) % list.length].id; }
         return t;
       }).filter(function (t) { return team.some(function (a) { return a.id === Number(t.agent_id); }); });
       var lines = tasks.map(function (t) { return '• ' + team.find(function (a) { return a.id === Number(t.agent_id); }).name + ': ' + t.title; });
@@ -426,8 +451,9 @@
     return all.slice(0, 5000) || '(nenhum)';
   }
   // Mensagem do usuário com os arquivos do projeto anexados
-  async function withFiles(pid, prompt, limit) {
+  async function withFiles(pid, prompt, limit, noImages) {
     var f = await readFiles(pid, prompt, limit), extra = '';
+    if (noImages) f.images = f.images.filter(function (i) { return prompt.indexOf(i.name) >= 0; });
     if (f.all) extra += '\n\nLista de arquivos do projeto:\n' + f.all;
     if (f.text) extra += '\n\nArquivos do projeto (material de consulta):' + f.text;
     if (f.images.length) extra += '\n\nImagens anexadas: ' + f.images.map(function (i) { return i.name; }).join(', ');
@@ -489,6 +515,81 @@
     save(d);
     return id;
   }
+  // Desfazer: guarda como cada arquivo estava antes do último pedido
+  async function remember(pid, undoId, path) {
+    var d = db(), undo = (d.undo = d.undo || {})[pid];
+    if (!undo || undo.id !== undoId) {
+      if (undo) for (var item of undo.items) if (item.key) await window.__dropBlob(item.key);
+      d = db(); (d.undo = d.undo || {})[pid] = undo = { id: undoId, items: [] }; save(d);
+    }
+    if (undo.items.some(function (i) { return i.path === path; })) return;
+    var old = db().files.find(function (f) { return f.project_id === pid && (f.path || f.name) === path; });
+    var key = null;
+    if (old) {
+      var blob = await getBlob(old);
+      key = 'undo-' + undoId + '-' + undo.items.length + '-' + pid;
+      await blobs('readwrite', function (st) { st.put(blob, key); });
+    }
+    d = db(); d.undo[pid].items.push({ path: path, key: key, mime: old && old.mime_type }); save(d);
+  }
+  window.__undo = async function (pid) {
+    var d = db(), undo = (d.undo || {})[pid];
+    if (!undo || !undo.items.length) { window.alert('Não há alterações dos agentes para desfazer.'); return; }
+    if (d.tasks.some(function (t) { return t.project_id === pid && t.status === 'in_progress'; })) { window.alert('Pare as tarefas antes de desfazer.'); return; }
+    if (!window.confirm('Voltar ' + undo.items.length + ' arquivo(s) para como estavam antes do último pedido?')) return;
+    try {
+      for (var item of undo.items) {
+        if (item.key) {
+          var blob = null;
+          await blobs('readonly', function (st) { var r = st.get(item.key); r.onsuccess = function () { blob = r.result; }; });
+          if (blob) await putFile(pid, item.path, blob, item.mime || 'text/plain');
+          await window.__dropBlob(item.key);
+        } else {
+          var cur = db(), made = cur.files.find(function (f) { return f.project_id === pid && (f.path || f.name) === item.path; });
+          if (made) { cur.files = cur.files.filter(function (f) { return f.id !== made.id; }); save(cur); await window.__dropBlob(made.id); }
+        }
+      }
+    } catch (e) { window.alert('Não consegui desfazer tudo: ' + e.message); refresh(pid); return; }
+    d = db(); delete d.undo[pid]; post(d, pid, null, '↩️ Alterações do último pedido desfeitas.'); save(d); refresh(pid);
+  };
+
+  // Confere o addon de Minecraft sem precisar da IA
+  async function validate(pid) {
+    var files = db().files.filter(function (f) { return f.project_id === pid && !f.is_directory && !f.unpacked; });
+    var paths = new Set(files.map(pathOf));
+    var roots = files.filter(function (f) { return f.name === 'manifest.json'; }).map(function (f) { return pathOf(f).slice(0, -'manifest.json'.length); });
+    var problems = [], uuids = {}, needs = [];
+    for (var f of files) {
+      var path = pathOf(f);
+      if (!/\.json$/i.test(f.name) || !roots.some(function (r) { return path.indexOf(r) === 0; })) continue;
+      var json;
+      try {
+        var raw = (await (await getBlob(f)).text()).replace(/^\uFEFF/, '');
+        json = JSON.parse(raw.replace(/("(?:\\.|[^"\\])*")|\/\/[^\n]*|\/\*[\s\S]*?\*\//g, function (m, str) { return str || ''; }).replace(/("(?:\\.|[^"\\])*")|,(?=\s*[}\]])/g, function (m, str) { return str || ''; }));
+      } catch (e) { problems.push(path + ': JSON quebrado'); continue; }
+      if (f.name === 'manifest.json') {
+        if (!json.header || !json.header.uuid || !json.header.version) problems.push(path + ': falta uuid ou version no header');
+        [json.header].concat(json.modules || []).forEach(function (x) {
+          if (!x || !x.uuid) return;
+          if (uuids[x.uuid]) problems.push(path + ': uuid repetido (também em ' + uuids[x.uuid] + ')');
+          uuids[x.uuid] = path;
+        });
+        (json.dependencies || []).forEach(function (x) { if (x.uuid) needs.push({ path: path, uuid: x.uuid }); });
+      }
+      if (/^(item|terrain)_texture\.json$/.test(f.name) && json.texture_data) {
+        var root = roots.find(function (r) { return path.indexOf(r) === 0; });
+        Object.keys(json.texture_data).forEach(function (k) {
+          [].concat((json.texture_data[k] || {}).textures || []).forEach(function (t) {
+            var tex = typeof t === 'string' ? t : t && t.path;
+            if (tex && !['', '.png', '.tga', '.jpg'].some(function (ext) { return paths.has(root + tex + ext); })) problems.push(path + ': textura "' + tex + '" não está no pack (ignore se for do próprio jogo)');
+          });
+        });
+      }
+    }
+    if (roots.length > 1) needs.forEach(function (n) { if (!uuids[n.uuid]) problems.push(n.path + ': depende de um pack que não está no projeto (' + n.uuid.slice(0, 8) + '...)'); });
+    return problems.slice(0, 15).join('\n');
+  }
+
   function attach(pid, agentId, content, field, id) {
     var d = db(); post(d, pid, agentId, content); d.messages[d.messages.length - 1][field] = id; save(d);
   }
@@ -515,7 +616,9 @@
       var path = m[1].replace(/^[./]+/, '').trim();
       try {
         var existed = db().files.some(function (f) { return f.project_id === pid && (f.path || f.name) === path; });
-        var id = await putFile(pid, path, await paintTexture(m[2]), 'image/png');
+        var png = await paintTexture(m[2]);
+        await remember(pid, changes.undo, path);
+        var id = await putFile(pid, path, png, 'image/png');
         changes.push({ path: path, action: existed ? 'alterado' : 'criado', by: agent.name, note: 'textura em pixel art' });
         attach(pid, agent.id, '🖼️ ' + path, 'image', id);
       } catch (e) { var d = db(); post(d, pid, agent.id, '⚠️ Não consegui criar a textura ' + path + ': ' + e.message); save(d); }
@@ -531,6 +634,7 @@
         var blob = await makeImage(clear ? prompt + '. Single isolated subject, centered, on a perfectly flat solid pure magenta #FF00FF background, no shadow, no border' : prompt);
         if (clear) blob = await cutBackground(blob);
         var name = 'imagem-' + Date.now() + (clear ? '.png' : '.jpg');
+        await remember(pid, changes.undo, name);
         var id = await putFile(pid, name, blob, clear ? 'image/png' : 'image/jpeg');
         changes.push({ path: name, action: 'criado', by: agent.name, note: prompt });
         attach(pid, agent.id, '🎨 ' + name, 'image', id);
@@ -563,7 +667,9 @@
       try {
         var spec = JSON.parse(line.slice(line.indexOf('{')));
         var name = String(spec.nome || 'som-' + Date.now()).replace(/[^\w\-]+/g, '_') + '.wav';
-        var id = await putFile(pid, name, await makeSound(spec), 'audio/wav');
+        var wav = await makeSound(spec);
+        await remember(pid, changes.undo, name);
+        var id = await putFile(pid, name, wav, 'audio/wav');
         changes.push({ path: name, action: 'criado', by: agent.name, note: 'efeito sonoro' });
         attach(pid, agent.id, '🔊 ' + name, 'image', id);
       } catch (e) { var d = db(); post(d, pid, agent.id, '⚠️ Não consegui criar o som: ' + e.message); save(d); }
@@ -595,6 +701,7 @@
       var before = old ? await fileText(old) : '', after = null;
       if (m[6]) {
         if (!old) continue;
+        await remember(pid, changes.undo, path);
         var d = db(); d.files = d.files.filter(function (f) { return f.id !== old.id; }); save(d); window.__dropBlob(old.id);
       } else if (m[1]) {
         if (before.length > 30000) { errors.push(path + ': arquivo grande, precisa usar <editar>'); continue; }
@@ -603,6 +710,7 @@
         if (!old || before.indexOf(m[4]) < 0) { errors.push(path + ': trecho a trocar não encontrado'); continue; }
         after = before.replace(m[4], function () { return m[5]; });
       }
+      if (after !== null) await remember(pid, changes.undo, path);
       if (after !== null) await putFile(pid, path, new Blob([after]), 'text/plain');
       var diff = lineDiff(before, after || ''), action = m[6] ? 'apagado' : old ? 'alterado' : 'criado';
       changes.push({ path: path, action: action, by: agent.name, added: diff.added, removed: diff.removed });
@@ -827,6 +935,7 @@
         var before = ((batch && (d.batches[task.batch] || {}).outputs) || []).concat(outputs);
         wait = pill(a.name + ' trabalhando em "' + task.title + '"...');
         working[a.id] = task.title;
+        job.notify = (function (node) { return function (text) { node.textContent = text; }; })(wait.firstChild);
         controls(wait, [['✖ Cancelar tarefa', function () { window.__stop(pid, taskId); }], ['⏹ Parar tudo', function () { window.__stop(pid); }]]);
         var draws = a.agent_type === 'designer' ? ' Para TEXTURA ou ícone de jogo, mod ou addon, NÃO use o gerador de imagens: desenhe os pixels você mesmo, um bloco por textura, assim:\n<textura caminho="pasta/textures/items/nome.png">\n.=transparente\na=#aee6ff\nb=#3a7bd5\n......aa........\n(uma linha por linha de pixels, todas com a mesma largura)\n</textura>\nUse 16x16 para itens e blocos (no máximo 64x64), no caminho exato que os arquivos do projeto esperam. Só para ilustrações grandes (arte, capa, logo) inclua no fim até 2 linhas no formato "IMAGEM: <descrição detalhada em inglês>", ou "IMAGEM_TRANSPARENTE: <...>" para fundo transparente.' :
           a.agent_type === 'sound' ? ' Você cria efeitos sonoros sintetizados. Para cada som escreva uma única linha: SOM: {"nome":"pulo","notas":[{"f":300,"f2":700,"d":0.15,"onda":"square","v":0.4}]}' : '';
@@ -834,9 +943,11 @@
         var head = Object.defineProperty({ role: 'system', content: system(project, a) + draws }, 'job', { value: job });
         var out = await Promise.race([stopped, askSearching(pid, a, [head,
           await withFiles(pid, (batch ? 'Pedido do usuário: ' + batch.request + '\n\n' : '') + 'Sua tarefa: ' + task.title + '\n' + (task.description || '') +
-            (before.length ? '\n\nTrabalho já feito pela equipe (use como base, sem repetir):\n' + before.join('\n\n').slice(-30000) : ''))])]);
+            (before.length ? '\n\nTrabalho já feito pela equipe (use como base, sem repetir):\n' + before.join('\n\n').slice(-20000) : ''), 40000, !/designer|modeler|animator|tester|supervisor/.test(a.agent_type))])]);
         wait.remove();
-        var changes = [], result = await applyFiles(pid, a, out, changes);
+        var changes = [];
+        changes.undo = batch ? batch.undo || task.batch : taskId;
+        var result = await applyFiles(pid, a, out, changes);
         outputs.push('— ' + a.name + ' —\n' + result.text);
         d = db(); post(d, pid, a.id, '✅ ' + task.title + '\n\n' + result.text); save(d); refresh(pid);
         if (a.agent_type === 'designer') { await addTextures(pid, a, out, changes); await addImages(pid, a, out, changes); }
@@ -876,18 +987,20 @@
     var director = d.agents.find(function (a) { return a.project_id === pid && a.agent_type === 'director'; }) || { name: 'Diretor', agent_type: 'director' };
     var project = d.projects.find(function (p) { return p.id === pid; });
     batch.summarizing = true; save(d);
-    var wait = pill(director.name + ' conferindo o trabalho...'), text = '', report;
+    var wait = pill(director.name + ' conferindo o trabalho...'), text = '', report, faults = '';
     if (batch.auto && window.__mode(pid).loop) controls(wait, [['⏹ Parar novas rodadas', function () { window.__setLoop(pid, false); wait.textContent = 'Encerrando sem novas rodadas...'; }]]);
     try {
       await talking;
       batch = db().batches[id];
       batch.notes = batch.notes || []; batch.changes = batch.changes || []; batch.cycle = batch.cycle || 1;
+      var faults = batch.changes.length ? await validate(pid).catch(function () { return ''; }) : '';
+      if (faults) batch.notes.push('Verificação automática do addon (corrija):\n' + faults);
       if (batch.auto && window.__mode(pid).loop) {
         var plan = await review(pid, project, director, batch);
         if (plan && !plan.done && plan.tasks.length && batch.cycle < MAX_CYCLES && window.__mode(pid).loop) {
           d = db(); post(d, pid, director.id, '🔁 Rodada ' + (batch.cycle + 1) + ': ' + plan.reply); delete d.batches[id]; save(d);
           wait.remove();
-          addBatch(pid, { request: batch.request, outputs: batch.outputs.slice(-12), notes: [], changes: batch.changes, cycle: batch.cycle + 1, auto: true, telegram: batch.telegram }, plan.tasks, true);
+          addBatch(pid, { request: batch.request, outputs: batch.outputs.slice(-12), notes: [], changes: batch.changes, cycle: batch.cycle + 1, auto: true, telegram: batch.telegram, undo: batch.undo || id }, plan.tasks, true);
           return;
         }
         if (!plan) text = '⚠️ Não consegui conferir o resultado. O modo contínuo parou.\n';
@@ -899,6 +1012,7 @@
     } catch (e) {
       text += '⚠️ A equipe terminou, mas não consegui gerar o resumo: ' + e.message;
     }
+    if (faults) text += '\n\n🔎 Verificação automática do addon:\n' + faults;
     try { report = await makeReport(pid, db().batches[id], text); } catch (e) { console.error(e); }
     d = db(); delete d.batches[id];
     post(d, pid, director.id, '📋 Resumo do Diretor\n\n' + text);
@@ -1104,6 +1218,8 @@
     d.projects = d.projects.filter(function (p) { return p.id !== id; });
     ['agents', 'tasks', 'messages', 'files', 'builds'].forEach(function (l) { d[l] = d[l].filter(function (x) { return x.project_id !== id; }); });
     d.debate = (d.debate || []).filter(function (x) { return x.project_id !== id; });
+    (((d.undo || {})[id] || {}).items || []).forEach(function (i) { if (i.key) window.__dropBlob(i.key); });
+    if (d.undo) delete d.undo[id];
     save(d); window.location.reload();
   };
 })();

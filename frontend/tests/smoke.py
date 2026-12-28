@@ -181,6 +181,18 @@ with sync_playwright() as p:
     assert not any(n.startswith(('mod.jar/', 'm.mcaddon/', 'relatorio-')) for n in names), names
     step('baixar tudo em zip')
 
+    # desfazer o último pedido (o do mcaddon)
+    def mcfunction():
+        f = [x for x in db()['files'] if x['path'].endswith('functions/a.mcfunction')][0]
+        return page.evaluate("""async id=>new Promise(ok=>{const o=indexedDB.open('nemotron-files',1);o.onsuccess=()=>{const r=o.result.transaction('blobs').objectStore('blobs').get(id);r.onsuccess=()=>r.result.text().then(ok)}})""", f['id'])
+    assert mcfunction() == 'say NOVO'
+    page.get_by_role('button', name='Arquivos').click()
+    page.get_by_text('Desfazer alterações dos agentes').click()
+    page.wait_for_function("!JSON.parse(localStorage['nemotron-local-db']).undo[1]")
+    assert mcfunction() == 'say ANTIGO', mcfunction()
+    assert any('Verificação automática' in m['content'] for m in db()['messages'])
+    step('desfazer e verificação do addon')
+
     page.get_by_role('button', name='Chat').click()
     with page.expect_download():
         page.get_by_text('Baixar relatório').first.click()

@@ -747,6 +747,9 @@ function FilesTab({
       <button onClick={() => (window as any).__downloadAll(projectId)} className="btn-primary w-full">
         ⬇ Baixar tudo (.zip)
       </button>
+      <button onClick={() => (window as any).__undo(projectId)} className="btn-ghost w-full">
+        Desfazer alterações dos agentes
+      </button>
       <div className="flex items-center justify-between gap-2">
         <h2 className="text-xl font-bold text-white">Arquivos</h2>
         <button
