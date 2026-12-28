@@ -33,6 +33,7 @@
     var res;
     for (var attempt = 1; ; attempt++) {
       await slot();
+      if (messages[0].job && messages[0].job.cancelled) throw new Error('Cancelado.');
       try {
         res = await http('POST', URL_, { Authorization: 'Bearer ' + key, 'Content-Type': 'application/json', Accept: 'application/json' },
           { model: MODEL, messages: messages, max_tokens: maxTokens || 16000, temperature: 0.6, stream: false, reasoning_effort: effort || 'low' });
@@ -773,6 +774,31 @@
     document.body.append(p);
     return p;
   }
+  // Cancelamento: o pedido em andamento é abandonado e a tarefa volta para pendente
+  var jobs = {};
+  function cancelJob(taskId) {
+    var job = jobs[taskId];
+    if (job) { job.cancelled = true; job.stop(Object.assign(new Error('Cancelado.'), { cancelled: true })); }
+  }
+  window.__stop = function (pid, onlyTask) {
+    var d = db(), stopped = 0;
+    d.tasks.forEach(function (t) {
+      if (t.project_id !== pid || (onlyTask && t.id !== onlyTask)) return;
+      if (t.auto || t.status === 'in_progress') stopped++;
+      t.auto = false;
+      if (t.status === 'in_progress') t.status = 'pending';
+      cancelJob(t.id);
+    });
+    if (stopped) post(d, pid, null, '⏹️ ' + (onlyTask ? 'Tarefa cancelada.' : 'Tudo parado.') + ' Toque em ▶ na aba Tarefas para retomar, ou apague.');
+    save(d); refresh(pid);
+    return stopped;
+  };
+  function controls(p, actions) {
+    var row = el('div', { style: 'display:flex;gap:8px;justify-content:center;margin-top:6px' });
+    actions.forEach(function (a) { row.append(el('button', { type: 'button', class: 'btn-ghost text-sm', onclick: a[1] }, [a[0]])); });
+    p.style.pointerEvents = 'auto';
+    p.append(row);
+  }
   function post(d, pid, agentId, content) {
     d.messages.push({ id: ++d.seq, project_id: pid, role: 'assistant', agent_id: agentId, metadata: {}, content: content, created_at: new Date().toISOString() });
   }
@@ -783,13 +809,17 @@
 
   async function runTask(pid, taskId) {
     var d = db(), task = d.tasks.find(function (t) { return t.id === taskId; });
-    if (!task) return; // apagada enquanto esperava na fila
+    if (!task || task.status !== 'in_progress') return; // apagada ou cancelada enquanto esperava na fila
     var batch = (d.batches || {})[task.batch], ids = task.agent_ids || [];
     var outputs = [];
     setTask(taskId, { status: 'in_progress' });
-    var wait;
+    var wait, job = { cancelled: false };
+    var stopped = new Promise(function (_, no) { job.stop = no; });
+    stopped.catch(function () {});
+    jobs[taskId] = job;
     try {
       for (var i = 0; i < ids.length; i++) {
+        if (job.cancelled) return;
         d = db();
         var a = d.agents.find(function (x) { return x.id === ids[i]; });
         var project = d.projects.find(function (p) { return p.id === pid; });
@@ -797,12 +827,14 @@
         var before = ((batch && (d.batches[task.batch] || {}).outputs) || []).concat(outputs);
         wait = pill(a.name + ' trabalhando em "' + task.title + '"...');
         working[a.id] = task.title;
+        controls(wait, [['✖ Cancelar tarefa', function () { window.__stop(pid, taskId); }], ['⏹ Parar tudo', function () { window.__stop(pid); }]]);
         var draws = a.agent_type === 'designer' ? ' Para TEXTURA ou ícone de jogo, mod ou addon, NÃO use o gerador de imagens: desenhe os pixels você mesmo, um bloco por textura, assim:\n<textura caminho="pasta/textures/items/nome.png">\n.=transparente\na=#aee6ff\nb=#3a7bd5\n......aa........\n(uma linha por linha de pixels, todas com a mesma largura)\n</textura>\nUse 16x16 para itens e blocos (no máximo 64x64), no caminho exato que os arquivos do projeto esperam. Só para ilustrações grandes (arte, capa, logo) inclua no fim até 2 linhas no formato "IMAGEM: <descrição detalhada em inglês>", ou "IMAGEM_TRANSPARENTE: <...>" para fundo transparente.' :
           a.agent_type === 'sound' ? ' Você cria efeitos sonoros sintetizados. Para cada som escreva uma única linha: SOM: {"nome":"pulo","notas":[{"f":300,"f2":700,"d":0.15,"onda":"square","v":0.4}]}' : '';
         draws += FILE_HINT + SEARCH_HINT;
-        var out = await askSearching(pid, a, [{ role: 'system', content: system(project, a) + draws },
+        var head = Object.defineProperty({ role: 'system', content: system(project, a) + draws }, 'job', { value: job });
+        var out = await Promise.race([stopped, askSearching(pid, a, [head,
           await withFiles(pid, (batch ? 'Pedido do usuário: ' + batch.request + '\n\n' : '') + 'Sua tarefa: ' + task.title + '\n' + (task.description || '') +
-            (before.length ? '\n\nTrabalho já feito pela equipe (use como base, sem repetir):\n' + before.join('\n\n').slice(-30000) : ''))]);
+            (before.length ? '\n\nTrabalho já feito pela equipe (use como base, sem repetir):\n' + before.join('\n\n').slice(-30000) : ''))])]);
         wait.remove();
         var changes = [], result = await applyFiles(pid, a, out, changes);
         outputs.push('— ' + a.name + ' —\n' + result.text);
@@ -823,13 +855,14 @@
     } catch (e) {
       if (wait) wait.remove();
       ids.forEach(function (i) { delete working[i]; });
+      if (job.cancelled) return;
       setTask(taskId, { status: 'failed' });
       var tries = (task.tries || 0) + 1;
       var again = task.auto && tries < 4 && (e.temporary || (window.__mode(pid).loop && tries < 3));
       if (again) {
         setTask(taskId, { tries: tries });
         background(true);
-        setTimeout(function () { enqueue(pid, taskId); background(false); }, e.temporary ? 90000 : 30000);
+        setTimeout(function () { if ((db().tasks.find(function (t) { return t.id === taskId; }) || {}).auto) enqueue(pid, taskId); background(false); }, e.temporary ? 90000 : 30000);
       }
       if (!again && batch && batch.telegram && window.__notifyTelegram) window.__notifyTelegram('⚠️ Falha em "' + task.title + '": ' + e.message + '\nAbra o app e toque em ▶ na aba Tarefas.');
       d = db(); post(d, pid, ids[0], '⚠️ Falha em "' + task.title + '": ' + e.message + (again ? '\nVou tentar de novo sozinho em instantes.' : '\nToque em ▶ na aba Tarefas para tentar de novo.')); save(d); refresh(pid);
@@ -844,6 +877,7 @@
     var project = d.projects.find(function (p) { return p.id === pid; });
     batch.summarizing = true; save(d);
     var wait = pill(director.name + ' conferindo o trabalho...'), text = '', report;
+    if (batch.auto && window.__mode(pid).loop) controls(wait, [['⏹ Parar novas rodadas', function () { window.__setLoop(pid, false); wait.textContent = 'Encerrando sem novas rodadas...'; }]]);
     try {
       await talking;
       batch = db().batches[id];

@@ -49,7 +49,7 @@
     return list.find(function (p) { return p.id === id; }) || (list.length === 1 ? list[0] : null);
   }
   var listText = function () { return projects().map(function (p, i) { return (i + 1) + '. ' + p.name; }).join('\n') || 'Nenhum projeto. Crie um no app.'; };
-  var HELP = 'Mande um texto ou um áudio com o que quer que a equipe faça.\n\n/projetos — lista os projetos\n/projeto nome ou número — escolhe o projeto\n/status — o que está em andamento';
+  var HELP = 'Mande um texto ou um áudio com o que quer que a equipe faça.\n\n/projetos — lista os projetos\n/projeto nome ou número — escolhe o projeto\n/status — o que está em andamento\n/cancelar — para as tarefas do projeto';
 
   async function command(text) {
     var cmd = text.split(/\s+/)[0].toLowerCase().split('@')[0], arg = text.slice(text.split(/\s+/)[0].length).trim();
@@ -60,6 +60,11 @@
       if (!found) return send('Não achei esse projeto.\n' + listText());
       patch({ project: found.id });
       return send('Projeto atual: ' + found.name);
+    }
+    if (cmd === '/cancelar') {
+      var target = current();
+      if (!target) return send('Escolha um projeto com /projeto.\n' + listText());
+      return send(window.__stop(target.id) ? '⏹️ Parado: ' + target.name : 'Não há nada em andamento.');
     }
     if (cmd === '/status') {
       var p = current();

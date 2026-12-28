@@ -5,7 +5,7 @@ from playwright.sync_api import sync_playwright
 DIST = pathlib.Path(__file__).resolve().parent.parent / 'dist'
 PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg=='
 CORS = {'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': '*'}
-state = {'reviews': 0, 'plan': None, 'updates': [], 'sent': []}
+state = {'reviews': 0, 'plan': None, 'updates': [], 'sent': [], 'down': False}
 
 
 def answer(body):
@@ -59,6 +59,8 @@ def route(r):
             return r.fulfill(status=204, headers=CORS)
         if 'genai' in url:
             body = {'artifacts': [{'base64': PNG, 'finishReason': 'SUCCESS'}]}
+        elif 'integrate' in url and state['down'] and 'Sua tarefa: Travada' in r.request.post_data:
+            return r.fulfill(status=503, headers=CORS, body='{}')
         elif 'integrate' in url:
             body = {'choices': [{'message': {'content': answer(r.request.post_data_json)}}]}
         else:
@@ -194,6 +196,19 @@ with sync_playwright() as p:
     assert not db()['projects'][0]['loop']
     assert not errors, errors
     step('download, debate e interruptor')
+
+    state['down'] = True
+    state['plan'] = json.dumps({'reply': 'Dividi', 'tasks': [{'funcao': 'programmer', 'title': 'Travada', 'description': 'x'}]})
+    page.get_by_role('button', name='Chat').click()
+    box.fill('tarefa que trava')
+    page.keyboard.press('Enter')
+    page.get_by_role('button', name='Automático').click()
+    page.get_by_role('button', name='✖ Cancelar tarefa').click()
+    page.get_by_role('button', name='✖ Cancelar tarefa').wait_for(state='detached')
+    task = [x for x in db()['tasks'] if x['title'] == 'Travada'][0]
+    assert task['status'] == 'pending' and not task['auto'], task
+    state['down'] = False
+    step('cancelar tarefa')
 
     page.evaluate("history.pushState({}, '', '/settings'); dispatchEvent(new PopStateEvent('popstate'))")
     page.get_by_role('button', name='Conectar ao Telegram').click()
