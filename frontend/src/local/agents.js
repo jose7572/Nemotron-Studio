@@ -987,7 +987,7 @@
     return log;
   }
   setTimeout(function () { // o app foi fechado no meio
-    var d = db(), stale = (d.activity || []).filter(function (x) { return x.status === 'trabalhando' && !Object.keys(queued).length; });
+    var d = db(), stale = ((d || {}).activity || []).filter(function (x) { return x.status === 'trabalhando' && !Object.keys(queued).length; });
     if (stale.length) { stale.forEach(function (x) { x.status = 'interrompida'; }); save(d); }
   }, 0);
 
