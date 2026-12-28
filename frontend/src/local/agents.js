@@ -463,45 +463,6 @@
     return { role: 'user', content: content };
   }
 
-  // Designer: gera imagem com o FLUX (mesma chave da NVIDIA)
-  async function makeImage(prompt) {
-    var req = { url: 'https://ai.api.nvidia.com/v1/genai/black-forest-labs/flux-3-image-klein', method: 'POST',
-      headers: { Authorization: 'Bearer ' + getKey(), 'Content-Type': 'application/json', Accept: 'application/json' },
-      data: { prompt: prompt.slice(0, 2000), width: 1024, height: 1024, steps: 30 }, connectTimeout: 30000, readTimeout: 300000 };
-    var status, data, cap = window.Capacitor;
-    if (cap && cap.isNativePlatform && cap.isNativePlatform()) {
-      var r = await cap.nativePromise('CapacitorHttp', 'request', req); status = r.status; data = r.data;
-    } else {
-      var f = await fetch(req.url, { method: 'POST', headers: req.headers, body: JSON.stringify(req.data) }); status = f.status; data = await f.text();
-    }
-    if (typeof data === 'string') { try { data = JSON.parse(data); } catch (e) {} }
-    if (status >= 300) throw new Error('erro ' + status + ': ' + JSON.stringify(data).slice(0, 200));
-    var art = (data.artifacts || [])[0];
-    if (!art || !art.base64 || art.finishReason !== 'SUCCESS') throw new Error(art && art.finishReason === 'CONTENT_FILTERED' ? 'o filtro de conteúdo bloqueou' : 'a NVIDIA não devolveu imagem');
-    return await (await fetch('data:image/jpeg;base64,' + art.base64)).blob();
-  }
-  // Recorta o fundo liso (a partir das bordas) e devolve PNG transparente
-  async function cutBackground(blob) {
-    var bmp = await createImageBitmap(blob), w = bmp.width, h = bmp.height, canvas = el('canvas');
-    canvas.width = w; canvas.height = h;
-    var ctx = canvas.getContext('2d'); ctx.drawImage(bmp, 0, 0);
-    var img = ctx.getImageData(0, 0, w, h), px = img.data, bg = [px[0], px[1], px[2]];
-    var near = function (i) { return Math.abs(px[i] - bg[0]) + Math.abs(px[i + 1] - bg[1]) + Math.abs(px[i + 2] - bg[2]) < 110; };
-    var seen = new Uint8Array(w * h), stack = [];
-    for (var x = 0; x < w; x++) stack.push(x, (h - 1) * w + x);
-    for (var y = 0; y < h; y++) stack.push(y * w, y * w + w - 1);
-    while (stack.length) {
-      var p = stack.pop();
-      if (seen[p] || !near(p * 4)) continue;
-      seen[p] = 1; px[p * 4 + 3] = 0;
-      if (p % w > 0) stack.push(p - 1);
-      if (p % w < w - 1) stack.push(p + 1);
-      if (p >= w) stack.push(p - w);
-      if (p < w * (h - 1)) stack.push(p + w);
-    }
-    ctx.putImageData(img, 0, 0);
-    return new Promise(function (ok) { canvas.toBlob(ok, 'image/png'); });
-  }
   // Guarda um arquivo novo (ou substitui o de mesmo caminho)
   async function putFile(pid, path, blob, mime) {
     var d = db(), old = d.files.find(function (f) { return f.project_id === pid && (f.path || f.name) === path; });
@@ -625,21 +586,74 @@
       refresh(pid);
     }
   }
-  async function addImages(pid, agent, text, changes) {
-    var lines = (text.match(/^\W*IMAGEM(_TRANSPARENTE)?\W*:.+$/gim) || []).slice(0, 2);
-    for (var line of lines) {
-      var clear = /_TRANSPARENTE/i.test(line), prompt = line.replace(/^\W*IMAGEM(_TRANSPARENTE)?\W*:\s*/i, '');
-      var wait = pill(agent.name + ' desenhando...');
+  // "Prints" no chat: o app desenha a textura ou o modelo e anexa a imagem à conversa
+  var SHOWS = /designer|modeler|animator|tester|supervisor/;
+  function cubesOf(json) {
+    var cubes = [];
+    var add = function (from, to, group) { if (cubes.length < 600 && from.concat(to).every(isFinite)) cubes.push({ from: from, to: to, group: group }); };
+    var geo = json['minecraft:geometry'] || Object.keys(json).filter(function (k) { return k.indexOf('geometry.') === 0; }).map(function (k) { return json[k]; });
+    [].concat(geo || []).forEach(function (g) {
+      (g.bones || []).forEach(function (bone, n) {
+        (bone.cubes || []).forEach(function (c) {
+          if (!c.origin || !c.size) return;
+          add(c.origin.map(Number), c.origin.map(function (v, k) { return Number(v) + Number(c.size[k]); }), n);
+        });
+      });
+    });
+    (json.elements || []).forEach(function (e, n) { if (e.from && e.to) add(e.from.map(Number), e.to.map(Number), n); });
+    return cubes;
+  }
+  // Vista isométrica das caixas (sem rotações nem textura)
+  function renderModel(cubes) {
+    var dot = function (a, b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; };
+    var view = [0.6, 0.5, -0.62], right = [0.72, 0, 0.7], up = [-0.35, 0.87, 0.36];
+    var hues = [205, 25, 130, 280, 50, 0, 170, 320], faces = [];
+    cubes.forEach(function (c) {
+      var a = c.from, b = c.to, P = function (x, y, z) { return [x ? b[0] : a[0], y ? b[1] : a[1], z ? b[2] : a[2]]; };
+      [[[P(0, 1, 0), P(1, 1, 0), P(1, 1, 1), P(0, 1, 1)], 68], [[P(0, 0, 0), P(1, 0, 0), P(1, 1, 0), P(0, 1, 0)], 52], [[P(1, 0, 0), P(1, 0, 1), P(1, 1, 1), P(1, 1, 0)], 38]].forEach(function (f) {
+        var mid = [0, 1, 2].map(function (k) { return (f[0][0][k] + f[0][2][k]) / 2; });
+        faces.push({ points: f[0].map(function (p) { return [dot(p, right), -dot(p, up)]; }), depth: dot(mid, view), color: 'hsl(' + hues[c.group % hues.length] + ',60%,' + f[1] + '%)' });
+      });
+    });
+    var xs = [], ys = [];
+    faces.forEach(function (f) { f.points.forEach(function (p) { xs.push(p[0]); ys.push(p[1]); }); });
+    var minX = Math.min.apply(null, xs), minY = Math.min.apply(null, ys);
+    var k = 440 / Math.max(Math.max.apply(null, xs) - minX, Math.max.apply(null, ys) - minY, 1);
+    var canvas = el('canvas'); canvas.width = canvas.height = 480;
+    var ctx = canvas.getContext('2d'); ctx.fillStyle = '#e2e8f0'; ctx.fillRect(0, 0, 480, 480);
+    ctx.strokeStyle = '#0f172a'; ctx.lineWidth = 1;
+    faces.sort(function (x, y) { return x.depth - y.depth; }).forEach(function (f) {
+      ctx.beginPath();
+      f.points.forEach(function (p, n) { ctx[n ? 'lineTo' : 'moveTo']((p[0] - minX) * k + 20, (p[1] - minY) * k + 20); });
+      ctx.closePath(); ctx.fillStyle = f.color; ctx.fill(); ctx.stroke();
+    });
+    return new Promise(function (ok) { canvas.toBlob(ok, 'image/png'); });
+  }
+  async function snapshot(pid, path) {
+    var f = db().files.find(function (x) { return x.project_id === pid && (x.path || x.name) === path; });
+    if (!f) return null;
+    if (/\.(png|jpe?g|gif|webp)$/i.test(path)) return { blob: await getBlob(f), note: '' };
+    if (!/\.json$/i.test(path)) return null;
+    var cubes;
+    try { cubes = cubesOf(JSON.parse(await (await getBlob(f)).text())); } catch (e) { return null; }
+    return cubes.length ? { blob: await renderModel(cubes), note: ' (prévia sem textura e sem rotações)' } : null;
+  }
+  // Modelos salvos ganham print sozinhos; <mostrar caminho="x"/> pede o print de um arquivo
+  async function addPrints(pid, agent, text, changes) {
+    if (!SHOWS.test(agent.agent_type)) return;
+    var asked = Array.from(text.matchAll(/<mostrar caminho="([^"]+)"\s*\/?>/g), function (m) { return m[1].replace(/^[./]+/, '').trim(); });
+    var models = changes.filter(function (c) { return c.by === agent.name && c.action !== 'apagado' && /\.json$/i.test(c.path); }).map(function (c) { return c.path; });
+    var textures = changes.filter(function (c) { return c.note === 'textura em pixel art'; }).map(function (c) { return c.path; });
+    var paths = Array.from(new Set(models.concat(asked))).filter(function (p) { return textures.indexOf(p) < 0; }).slice(0, 4);
+    for (var path of paths) {
       try {
-        var blob = await makeImage(clear ? prompt + '. Single isolated subject, centered, on a perfectly flat solid pure magenta #FF00FF background, no shadow, no border' : prompt);
-        if (clear) blob = await cutBackground(blob);
-        var name = 'imagem-' + Date.now() + (clear ? '.png' : '.jpg');
-        await remember(pid, changes.undo, name);
-        var id = await putFile(pid, name, blob, clear ? 'image/png' : 'image/jpeg');
-        changes.push({ path: name, action: 'criado', by: agent.name, note: prompt });
-        attach(pid, agent.id, '🎨 ' + name, 'image', id);
-      } catch (e) { var d = db(); post(d, pid, agent.id, '⚠️ Não consegui gerar a imagem: ' + e.message); save(d); }
-      wait.remove(); refresh(pid);
+        var shot = await snapshot(pid, path);
+        if (!shot) continue;
+        var d = db(), id = ++d.seq; save(d);
+        await blobs('readwrite', function (st) { st.put(shot.blob, id); });
+        attach(pid, agent.id, '📸 ' + path + shot.note, 'image', id);
+      } catch (e) { console.error(e); }
+      refresh(pid);
     }
   }
   // Sound-Maker: efeitos sonoros sintetizados em WAV
@@ -717,8 +731,8 @@
       done.push(path + ' (' + action + ', +' + diff.added.length + ' −' + diff.removed.length + ')');
       refresh(pid);
     }
-    var rest = out.replace(TAGS, '').replace(TEXTURE, '').replace(/<(arquivo|editar|textura) [\s\S]*$/, function () { errors.push('resposta cortada: um arquivo ficou incompleto e não foi salvo'); return ''; })
-      .replace(/```[\s\S]*?(```|$)/g, '').replace(/^\s*(IMAGEM(_TRANSPARENTE)?|SOM):.*$/gim, '').replace(/\n{3,}/g, '\n\n').trim();
+    var rest = out.replace(TAGS, '').replace(TEXTURE, '').replace(/<mostrar [^>]*>/g, '').replace(/<(arquivo|editar|textura) [\s\S]*$/, function () { errors.push('resposta cortada: um arquivo ficou incompleto e não foi salvo'); return ''; })
+      .replace(/```[\s\S]*?(```|$)/g, '').replace(/^\s*SOM:.*$/gim, '').replace(/\n{3,}/g, '\n\n').trim();
     return { text: rest.slice(0, 900) + (done.length ? '\n\n📝 ' + done.join('\n📝 ') : '') + (errors.length ? '\n\n⚠️ ' + errors.join('\n⚠️ ') : '') };
   }
 
@@ -873,7 +887,7 @@
     var audio = /^audio\//.test(blob.type);
     host.replaceChildren(audio ? el('audio', { src: URL.createObjectURL(blob), controls: '', style: 'max-width:100%;margin-top:8px' })
       : el('img', { src: URL.createObjectURL(blob), alt: 'Imagem gerada', style: (blob.size < 20000 ? 'width:192px;image-rendering:pixelated;' : '') + 'max-width:100%;border-radius:8px;margin-top:8px' }),
-      el('button', { type: 'button', class: 'btn-ghost text-sm', onclick: function () { window.__download(id); } }, ['⬇ Baixar']));
+      el('button', { type: 'button', class: 'btn-ghost text-sm', onclick: function () { db().files.some(function (f) { return f.id === id; }) ? window.__download(id) : deliver('print-' + id + '.png', 'image/png', blob); } }, ['⬇ Baixar']));
   };
 
   var queued = {}, chain = Promise.resolve();
@@ -937,8 +951,10 @@
         working[a.id] = task.title;
         job.notify = (function (node) { return function (text) { node.textContent = text; }; })(wait.firstChild);
         controls(wait, [['✖ Cancelar tarefa', function () { window.__stop(pid, taskId); }], ['⏹ Parar tudo', function () { window.__stop(pid); }]]);
-        var draws = a.agent_type === 'designer' ? ' Para TEXTURA ou ícone de jogo, mod ou addon, NÃO use o gerador de imagens: desenhe os pixels você mesmo, um bloco por textura, assim:\n<textura caminho="pasta/textures/items/nome.png">\n.=transparente\na=#aee6ff\nb=#3a7bd5\n......aa........\n(uma linha por linha de pixels, todas com a mesma largura)\n</textura>\nUse 16x16 para itens e blocos (no máximo 64x64), no caminho exato que os arquivos do projeto esperam. Só para ilustrações grandes (arte, capa, logo) inclua no fim até 2 linhas no formato "IMAGEM: <descrição detalhada em inglês>", ou "IMAGEM_TRANSPARENTE: <...>" para fundo transparente.' :
+        var draws = a.agent_type === 'designer' ? ' Você desenha TODA imagem pixel por pixel, inclusive ícones, texturas, logos e ilustrações; não existe gerador de imagens. Um bloco por imagem, assim:\n<textura caminho="pasta/textures/items/nome.png">\n.=transparente\na=#aee6ff\nb=#3a7bd5\n......aa........\n(uma linha por linha de pixels, todas com a mesma largura)\n</textura>\nUse 16x16 para itens e blocos e até 64x64 para artes maiores, no caminho exato que os arquivos do projeto esperam.' :
+          a.agent_type === 'modeler' ? ' Você modela por código, em arquivos JSON que podem ser editados depois: geometria do Minecraft Bedrock ("minecraft:geometry" com bones e cubes de origin e size) ou modelo Java ("elements" com from e to). Para outros projetos use o formato Bedrock. Para mudar um modelo existente, edite o arquivo. O app mostra um print do modelo no chat.' :
           a.agent_type === 'sound' ? ' Você cria efeitos sonoros sintetizados. Para cada som escreva uma única linha: SOM: {"nome":"pulo","notas":[{"f":300,"f2":700,"d":0.15,"onda":"square","v":0.4}]}' : '';
+        if (SHOWS.test(a.agent_type)) draws += ' Para mostrar no chat um print de uma imagem ou modelo do projeto, escreva <mostrar caminho="x"/>.';
         draws += FILE_HINT + SEARCH_HINT;
         var head = Object.defineProperty({ role: 'system', content: system(project, a) + draws }, 'job', { value: job });
         var out = await Promise.race([stopped, askSearching(pid, a, [head,
@@ -950,8 +966,9 @@
         var result = await applyFiles(pid, a, out, changes);
         outputs.push('— ' + a.name + ' —\n' + result.text);
         d = db(); post(d, pid, a.id, '✅ ' + task.title + '\n\n' + result.text); save(d); refresh(pid);
-        if (a.agent_type === 'designer') { await addTextures(pid, a, out, changes); await addImages(pid, a, out, changes); }
+        if (a.agent_type === 'designer') await addTextures(pid, a, out, changes);
         if (a.agent_type === 'sound') await addSounds(pid, a, out, changes);
+        await addPrints(pid, a, out, changes);
         d = db();
         if (d.batches && d.batches[task.batch]) { var bc = d.batches[task.batch]; bc.changes = (bc.changes || []).concat(changes); save(d); }
         delete working[a.id];
@@ -1215,6 +1232,7 @@
     if (!window.confirm('Apagar o projeto "' + name + '" com tarefas, chat e arquivos? Não dá para desfazer.')) return;
     var d = db();
     d.files.forEach(function (f) { if (f.project_id === id && f.stored) window.__dropBlob(f.id); });
+    d.messages.forEach(function (m) { if (m.project_id === id && m.image) window.__dropBlob(m.image); });
     d.projects = d.projects.filter(function (p) { return p.id !== id; });
     ['agents', 'tasks', 'messages', 'files', 'builds'].forEach(function (l) { d[l] = d[l].filter(function (x) { return x.project_id !== id; }); });
     d.debate = (d.debate || []).filter(function (x) { return x.project_id !== id; });

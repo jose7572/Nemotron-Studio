@@ -3,7 +3,6 @@ import io, json, mimetypes, pathlib, time, zipfile
 from playwright.sync_api import sync_playwright
 
 DIST = pathlib.Path(__file__).resolve().parent.parent / 'dist'
-PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg=='
 CORS = {'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': '*'}
 state = {'reviews': 0, 'plan': None, 'updates': [], 'sent': [], 'down': False}
 
@@ -27,7 +26,8 @@ def answer(body):
             return 'PESQUISAR: javascript'
         return 'Fiz.\n<arquivo caminho="app.js">var SEGREDO = "um"</arquivo>'
     if 'Sua tarefa: Arte' in text:
-        return 'Feito.\nIMAGEM_TRANSPARENTE: a sword'
+        geo = json.dumps({'minecraft:geometry': [{'bones': [{'cubes': [{'origin': [0, 0, 0], 'size': [8, 12, 4]}]}]}]})
+        return 'Feito.\n<textura caminho="arte.png">\na=#ff0000\naa\naa\n</textura>\n<arquivo caminho="boneco.geo.json">' + geo + '</arquivo>\n<mostrar caminho="boneco.geo.json"/>'
     if 'Sua tarefa: Som' in text:
         return 'Feito.\nSOM: {"nome":"pulo","notas":[{"f":300,"f2":600,"d":0.1}]}'
     if state['plan']:
@@ -57,9 +57,7 @@ def route(r):
     if 'nvidia.com' in url or 'duckduckgo' in url or 'wikipedia' in url:
         if r.request.method == 'OPTIONS':
             return r.fulfill(status=204, headers=CORS)
-        if 'genai' in url:
-            body = {'artifacts': [{'base64': PNG, 'finishReason': 'SUCCESS'}]}
-        elif 'integrate' in url and state['down'] and 'Sua tarefa: Travada' in r.request.post_data:
+        if 'integrate' in url and state['down'] and 'Sua tarefa: Travada' in r.request.post_data:
             return r.fulfill(status=503, headers=CORS, body='{}')
         elif 'integrate' in url:
             body = {'choices': [{'message': {'content': answer(r.request.post_data_json)}}]}
@@ -123,6 +121,8 @@ with sync_playwright() as p:
     assert not any('SEGREDO' in m['content'] for m in d['messages'])
     assert any(f['path'] == 'pulo.wav' for f in d['files']) and any(f['path'].endswith('.png') for f in d['files'])
     assert any('Pesquisei' in m['content'] for m in d['messages'])
+    assert len([m for m in d['messages'] if m['content'].startswith('📸 boneco.geo.json')]) == 1
+    assert not any(f['path'].startswith('print-') for f in d['files'])
     assert d['tasks'] == []
     step('arquivos, imagem, som, pesquisa, modo contínuo e relatório')
 
