@@ -4,7 +4,7 @@ from playwright.sync_api import sync_playwright
 
 DIST = pathlib.Path(__file__).resolve().parent.parent / 'dist'
 CORS = {'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': '*'}
-state = {'reviews': 0, 'plan': None, 'updates': [], 'sent': [], 'down': False}
+state = {'reviews': 0, 'plan': None, 'updates': [], 'sent': [], 'down': False, 'bad': 0}
 
 
 def answer(body):
@@ -59,6 +59,9 @@ def route(r):
             return r.fulfill(status=204, headers=CORS)
         if 'integrate' in url and state['down'] and 'Sua tarefa: Travada' in r.request.post_data:
             return r.fulfill(status=503, headers=CORS, body='{}')
+        elif 'integrate' in url and state['bad'] and 'Sua tarefa: Falha' in r.request.post_data:
+            state['bad'] -= 1
+            return r.fulfill(status=400, headers=CORS, body='{}')
         elif 'integrate' in url:
             body = {'choices': [{'message': {'content': answer(r.request.post_data_json)}}]}
         else:
@@ -93,6 +96,7 @@ with sync_playwright() as p:
         field.fill('a@b.com' if field.get_attribute('type') == 'email' else 'Senha12345')
     page.locator('button[type=submit]').click()
     page.get_by_text('Meus Projetos').wait_for()
+    page.get_by_text('Colar chave da NVIDIA').wait_for()
     page.evaluate("localStorage.setItem('nemotron-nvidia-key','nvapi-teste')")
     page.get_by_role('button', name='Novo Projeto').click()
     page.get_by_placeholder('Ex: Meu App Mobile').fill('Teste')
@@ -239,7 +243,36 @@ with sync_playwright() as p:
     state['down'] = False
     step('cancelar tarefa')
 
+    state['bad'] = 1
+    state['plan'] = json.dumps({'reply': 'Dividi', 'tasks': [{'funcao': 'programmer', 'title': 'Falha', 'description': 'x'}]})
+    box = page.get_by_placeholder('Peça ao Diretor...')
+    box.fill('tarefa que falha')
+    page.keyboard.press('Enter')
+    page.get_by_role('button', name='Automático').click()
+    page.get_by_role('button', name='Tentar de novo').click()
+    page.wait_for_function("!JSON.parse(localStorage['nemotron-local-db']).tasks.some(t => t.title === 'Falha')")
+    step('tentar de novo')
+
     page.evaluate("history.pushState({}, '', '/settings'); dispatchEvent(new PopStateEvent('popstate'))")
+    page.get_by_text('Fazer backup').wait_for()
+    shot('7-ajustes')
+    before = db()
+    with page.expect_download() as got:
+        page.get_by_text('Fazer backup').click()
+    saved = got.value.path()
+    assert 'nvapi' not in zipfile.ZipFile(saved).read('backup.json').decode()
+    page.evaluate("()=>{const d=JSON.parse(localStorage['nemotron-local-db']);d.projects=[];d.files=[];localStorage['nemotron-local-db']=JSON.stringify(d)}")
+    with page.expect_file_chooser() as chooser:
+        page.get_by_text('Restaurar backup').click()
+    chooser.value.set_files(str(saved))
+    with page.expect_navigation():
+        page.get_by_role('dialog').get_by_role('button', name='Restaurar').click()
+    after = db()
+    assert [p['name'] for p in after['projects']] == ['Teste'] and len(after['files']) == len(before['files'])
+    page.get_by_text('Meus Projetos').wait_for()
+    page.evaluate("history.pushState({}, '', '/settings'); dispatchEvent(new PopStateEvent('popstate'))")
+    step('backup e restauração')
+
     page.get_by_role('button', name='Conectar ao Telegram').click()
     page.get_by_placeholder('Token do @BotFather').fill('123:abc')
     page.get_by_placeholder('Chave da Groq (para áudio)').fill('gsk_teste')

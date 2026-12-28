@@ -10,6 +10,12 @@ export function DashboardPage() {
   const [isCreating, setIsCreating] = useState(false)
   const [newProjectName, setNewProjectName] = useState('')
   const navigate = useNavigate()
+  const hasKey = () => !!(localStorage.getItem('nemotron-nvidia-key') || '').trim()
+  const [keyReady, setKeyReady] = useState(hasKey)
+  useEffect(() => {
+    const t = setInterval(() => setKeyReady(hasKey()), 1000)
+    return () => clearInterval(t)
+  }, [])
   const [initialized, setInitialized] = useState(false)
 
   const fetchProjects = async () => {
@@ -59,6 +65,14 @@ export function DashboardPage() {
           </button>
         )}
       </div>
+
+      {!keyReady && (
+        <Card>
+          <h2 className="font-semibold text-white mb-1">Antes de começar</h2>
+          <p className="text-sm text-dark-400 mb-3">Os agentes precisam da sua chave da NVIDIA, criada em build.nvidia.com.</p>
+          <button onClick={() => (window as any).__nvidiaKey()} className="btn-primary w-full">Colar chave da NVIDIA</button>
+        </Card>
+      )}
 
       {/* Create project form */}
       {isCreating && (

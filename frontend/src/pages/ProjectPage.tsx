@@ -388,7 +388,9 @@ function ChatTab({
             ) : (
               <>
                 <p className="text-dark-400">Primeiro monte a equipe que vai fazer o trabalho.</p>
-                <button onClick={() => useProjectStore.getState().setActiveTab('agents' as any)} className="btn-primary">Montar equipe</button>
+                <button onClick={() => (window as any).__quickTeam(projectId)} className="btn-primary w-full">Usar equipe pronta</button>
+                <p className="text-sm text-dark-500">1 programador, 1 designer, 1 modelador e 1 testador</p>
+                <button onClick={() => useProjectStore.getState().setActiveTab('agents' as any)} className="btn-ghost w-full">Escolher a equipe</button>
               </>
             )}
           </div>
@@ -419,6 +421,17 @@ function ChatTab({
               {msg.file && (
                 <button onClick={() => (window as any).__download(msg.file)} className="btn-primary mt-2">
                   <Download className="w-4 h-4" /> {msg.label || 'Baixar relatório'}
+                </button>
+              )}
+              {msg.retry && (
+                <button onClick={() => (window as any).__retry(projectId, msg.retry)} className="btn-secondary mt-2">Tentar de novo</button>
+              )}
+              {msg.error && msg.role === 'assistant' && (
+                <button
+                  onClick={() => setChatInput([...chatMessages].filter((m: any) => m.role === 'user' && m.id < msg.id).sort((a: any, b: any) => b.id - a.id)[0]?.content || '')}
+                  className="btn-secondary mt-2"
+                >
+                  Escrever o pedido de novo
                 </button>
               )}
             </div>

@@ -57,7 +57,10 @@
     if (status === 401 || status === 403) throw new Error('A NVIDIA recusou a chave (erro ' + status + ').');
     if (status === 429) throw new Error('Limite de uso da NVIDIA atingido. Espere um minuto.');
     if (status >= 500) { var down = new Error('A NVIDIA está instável (erro ' + status + '). É no servidor deles.'); down.temporary = true; throw down; }
-    if (status >= 300) throw new Error('Erro ' + status + ' da NVIDIA: ' + JSON.stringify(data).slice(0, 200));
+    if (status >= 300) {
+      console.error('NVIDIA', status, JSON.stringify(data).slice(0, 500));
+      throw new Error('A NVIDIA não aceitou o pedido (erro ' + status + '). Tente um pedido menor ou com menos arquivos.');
+    }
     var choice = (data.choices || [])[0] || {};
     var text = String(choice.message?.content || '').replace(/<think>[\s\S]*?<\/think>/g, '');
     if (!text.trim()) throw new Error('A NVIDIA devolveu uma resposta vazia. Tente de novo.');
@@ -191,9 +194,9 @@
     var cancel, seconds = 0, label = el('span', {}, [agent.name + ' está pensando...']);
     var stopped = new Promise(function (_, no) { cancel = no; });
     stopped.catch(function () {});
-    var wait = el('div', { class: 'card text-dark-200', style: 'position:fixed;left:12px;right:12px;bottom:90px;z-index:90;padding:8px 16px;display:flex;justify-content:space-between;align-items:center;gap:8px;background:' + (document.documentElement.classList.contains('dark') ? '#19191c' : '#fff') },
+    var wait = el('div', { class: 'card text-dark-200', style: 'padding:10px 14px;font-size:14px;display:flex;justify-content:space-between;align-items:center;gap:8px;background:' + (document.documentElement.classList.contains('dark') ? '#19191c' : '#fff') },
       [label, el('button', { type: 'button', class: 'btn-ghost text-sm', onclick: function () { cancel(new Error('Cancelado.')); } }, ['Cancelar'])]);
-    document.body.append(wait);
+    panel().append(wait);
     var clock = setInterval(function () {
       label.textContent = agent.name + ' está pensando... ' + (++seconds) + 's';
       if (seconds >= 300) cancel(new Error('A NVIDIA não respondeu em 5 minutos. Os servidores podem estar lotados, tente de novo.'));
@@ -891,9 +894,20 @@
   };
 
   var queued = {}, chain = Promise.resolve();
+  // Um painel só, acima da navegação, com tudo o que está em andamento
+  function panel() {
+    var box = document.getElementById('progresso');
+    if (!box) {
+      box = el('div', { id: 'progresso', style: 'position:fixed;left:12px;right:12px;bottom:150px;z-index:90;display:flex;flex-direction:column;gap:6px;max-height:40vh;overflow:auto' });
+      document.body.append(box);
+    }
+    return box;
+  }
   function pill(text) {
-    var p = el('div', { class: 'card text-dark-200', style: 'position:fixed;left:12px;right:12px;bottom:90px;z-index:90;padding:8px 16px;text-align:center;pointer-events:none;background:' + (document.documentElement.classList.contains('dark') ? '#19191c' : '#fff') }, [text]);
-    document.body.append(p);
+    var waiting = Object.keys(queued).length - 1;
+    var p = el('div', { class: 'card text-dark-200', style: 'padding:10px 14px;text-align:center;font-size:14px;background:' + (document.documentElement.classList.contains('dark') ? '#232327' : '#fff') }, [text]);
+    if (waiting > 0) p.append(el('span', { class: 'text-dark-400' }, [' · mais ' + waiting + ' na fila']));
+    panel().append(p);
     return p;
   }
   // Cancelamento: o pedido em andamento é abandonado e a tarefa volta para pendente
@@ -992,8 +1006,8 @@
         background(true);
         setTimeout(function () { if ((db().tasks.find(function (t) { return t.id === taskId; }) || {}).auto) enqueue(pid, taskId); background(false); }, e.temporary ? 90000 : 30000);
       }
-      if (!again && batch && batch.telegram && window.__notifyTelegram) window.__notifyTelegram('⚠️ Falha em "' + task.title + '": ' + e.message + '\nAbra o app e toque em ▶ na aba Tarefas.');
-      d = db(); post(d, pid, ids[0], '⚠️ Falha em "' + task.title + '": ' + e.message + (again ? '\nVou tentar de novo sozinho em instantes.' : '\nToque em ▶ na aba Tarefas para tentar de novo.')); save(d); refresh(pid);
+      if (!again && batch && batch.telegram && window.__notifyTelegram) window.__notifyTelegram('⚠️ Falha em "' + task.title + '": ' + e.message + '\nAbra o app e toque em Tentar de novo.');
+      d = db(); post(d, pid, ids[0], '⚠️ Falha em "' + task.title + '": ' + e.message + (again ? '\nVou tentar de novo sozinho em instantes.' : '')); if (!again) d.messages[d.messages.length - 1].retry = taskId; save(d); refresh(pid);
     }
   }
 
@@ -1072,6 +1086,72 @@
       addBatch(pid, { request: request, outputs: [], notes: [], changes: [], cycle: 1, auto: auto }, tasks, auto);
     }
     m.box.append(info, button('Manual', 'btn-ghost', function () { create(false); }), button('Automático', 'btn-primary', function () { create(true); }));
+  };
+
+  window.__retry = function (pid, taskId) {
+    var task = db().tasks.find(function (t) { return t.id === taskId; });
+    if (!task) { window.alert('Essa tarefa já foi concluída ou apagada.'); return; }
+    if (task.status === 'in_progress') return;
+    setTask(taskId, { auto: true, tries: 0 });
+    enqueue(pid, taskId);
+  };
+
+  // Equipe inicial, para começar com um toque
+  window.__quickTeam = function (pid) {
+    var d = db();
+    ['programmer', 'designer', 'modeler', 'tester'].forEach(function (t) {
+      if (!d.agents.some(function (a) { return a.project_id === pid && a.agent_type === t; }))
+        d.agents.push({ id: ++d.seq, project_id: pid, agent_type: t, name: ROLES[t] + ' 1', status: 'idle', created_at: new Date().toISOString() });
+    });
+    save(d); refresh(pid);
+    window.alert('Equipe pronta. Agora diga ao Diretor o que fazer.');
+  };
+
+  // Backup: projetos, conversas e arquivos num .zip (as chaves ficam de fora)
+  var LISTS = ['projects', 'agents', 'tasks', 'messages', 'files', 'builds', 'debate'];
+  window.__backup = async function () {
+    var d = db(), data = { app: 'nemotron-studio', version: 1, seq: d.seq, types: {} };
+    LISTS.forEach(function (l) { data[l] = d[l] || []; });
+    try {
+      var ids = d.files.filter(function (f) { return f.stored; }).map(function (f) { return f.id; })
+        .concat(d.messages.filter(function (m) { return m.image; }).map(function (m) { return m.image; }));
+      var items = [];
+      for (var id of Array.from(new Set(ids))) {
+        var blob = null;
+        await blobs('readonly', function (st) { var r = st.get(id); r.onsuccess = function () { blob = r.result; }; });
+        if (blob) { data.types[id] = blob.type; items.push({ name: 'blobs/' + id, blob: blob }); }
+      }
+      items.push({ name: 'backup.json', blob: new Blob([JSON.stringify(data)]) });
+      await deliver('nemotron-backup-' + new Date().toISOString().slice(0, 10) + '.zip', 'application/zip', await makeZip(items));
+    } catch (e) { window.alert('Não consegui fazer o backup: ' + e.message); }
+  };
+  window.__restore = function (userId) {
+    if (Object.keys(queued).length) { window.alert('Espere os agentes terminarem antes de restaurar.'); return; }
+    var input = el('input', { type: 'file', accept: '.zip', style: 'display:none' });
+    input.onchange = async function () {
+      var file = input.files[0]; input.remove();
+      if (!file) return;
+      try {
+        var entries = await zipEntries(file), main = entries.find(function (e) { return e.name === 'backup.json'; });
+        var data = main && JSON.parse(await (await main.open()).text());
+        if (!data || data.app !== 'nemotron-studio' || !Array.isArray(data.projects)) throw new Error('este arquivo não é um backup do app.');
+        if (!await window.__confirm('Restaurar ' + data.projects.length + ' projeto(s)? Os projetos atuais deste aparelho serão substituídos.', 'Restaurar')) return;
+        var contents = [];
+        for (var e of entries) if (e.name.indexOf('blobs/') === 0) {
+          var id = Number(e.name.slice(6));
+          contents.push([id, new Blob([await e.open()], { type: (data.types || {})[id] || '' })]);
+        }
+        await blobs('readwrite', function (st) { st.clear(); contents.forEach(function (c) { st.put(c[1], c[0]); }); });
+        var d = db();
+        LISTS.forEach(function (l) { d[l] = Array.isArray(data[l]) ? data[l] : []; });
+        d.projects.forEach(function (p) { p.user_id = userId; });
+        d.tasks.forEach(function (t) { t.status = 'pending'; t.auto = false; delete t.batch; });
+        d.seq = Math.max(d.seq, data.seq || 0); d.batches = {}; d.undo = {};
+        save(d); window.location.reload();
+      } catch (e) { window.alert('Não consegui restaurar: ' + e.message); }
+    };
+    document.body.append(input);
+    input.click();
   };
 
   window.__delegate = function (projectId, task) {
