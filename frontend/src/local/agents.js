@@ -405,6 +405,16 @@
       return /\.(mcfunction|js|ts|html|css)$/i.test(f.name) ? 2 : 3;
     };
     files.sort(function (x, y) { return rank(x) - rank(y); });
+    // Arquivo citado (nome com ou sem extensão): os demais só entram inteiros e num espaço pequeno
+    var words = ' ' + String(wanted || '').toLowerCase().replace(/[^a-z0-9_.\u00c0-\u00ff-]+/g, ' ') + ' ';
+    var cited = function (f) {
+      var name = f.name.toLowerCase(), stem = name.replace(/\.[^.]+$/, '');
+      return String(wanted || '').toLowerCase().indexOf(name) >= 0 || (stem.length >= 4 && stem !== 'manifest' && words.indexOf(' ' + stem + ' ') >= 0);
+    };
+    var focused = files.some(cited), extraRoom = 12000, unsent = [];
+    // relatórios antigos do próprio app só ocupam espaço
+    files = files.filter(function (f) { return !/^relatorio-\d+\.html$/.test(f.name) || cited(f); });
+    files.sort(function (x, y) { return cited(y) - cited(x); });
     var text = '', images = [], skipped = [], left = limit || 60000;
     for (var f of files) {
       try {
@@ -421,6 +431,10 @@
           continue;
         }
         if (ARCHIVE.test(f.name)) { skipped.push(f.name); continue; }
+        if (focused && !cited(f) && f.name !== 'manifest.json') {
+          if (blob.size > extraRoom) { unsent.push(pathOf(f)); continue; }
+          extraRoom -= blob.size;
+        }
         var part = await blob.slice(0, Math.max(left, 0) * 2).text();
         var bad = (part.slice(0, 4000).match(/[\u0000\uFFFD]/g) || []).length;
         if (left <= 0 || bad > 8) { skipped.push(f.name); continue; }
@@ -428,7 +442,7 @@
         text += '\n\n=== Arquivo: ' + (f.path || f.name) + ' ===\n' + cut + (cut.length < part.length || blob.size > cut.length * 4 ? '\n[cortado]' : '');
       } catch (e) { skipped.push(f.name); }
     }
-    return { text: text, images: images, skipped: skipped.slice(0, 40), all: files.map(pathOf).join('\n').slice(0, 12000) };
+    return { text: text, images: images, unsent: unsent.slice(0, 60), skipped: skipped.slice(0, 40), all: files.map(pathOf).join('\n').slice(0, 12000) };
   }
   // Lê o plano do Diretor mesmo quando o JSON vem quebrado ou cortado
   function readPlan(out) {
@@ -461,6 +475,7 @@
     if (f.text) extra += '\n\nArquivos do projeto (material de consulta):' + f.text;
     if (f.images.length) extra += '\n\nImagens anexadas: ' + f.images.map(function (i) { return i.name; }).join(', ');
     if (f.skipped.length) extra += '\n\nArquivos que não puderam ser lidos: ' + f.skipped.join(', ');
+    if (f.unsent.length) extra += '\n\nArquivos que existem mas não foram enviados desta vez (não os reescreva): ' + f.unsent.join(', ');
     var content = prompt + extra;
     if (f.images.length) content = [{ type: 'text', text: content }].concat(f.images.map(function (i) { return { type: 'image_url', image_url: { url: i.url } }; }));
     return { role: 'user', content: content };
@@ -986,7 +1001,11 @@
         d = db();
         if (d.batches && d.batches[task.batch]) { var bc = d.batches[task.batch]; bc.changes = (bc.changes || []).concat(changes); save(d); }
         delete working[a.id];
-        debate(pid, a, result.text, task.batch);
+        var shared = db(), current = shared.batches && shared.batches[task.batch];
+        if (!current || !current.debated) {
+          if (current) { current.debated = true; save(shared); }
+          debate(pid, a, result.text, task.batch);
+        }
       }
       if (!outputs.length) throw new Error('A tarefa está sem agente. Toque em ▶ e escolha um.');
       d = db();

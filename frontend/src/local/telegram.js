@@ -11,7 +11,7 @@
 
   // fetch do próprio WebView: a espera longa não trava os plugins nativos
   async function api(method, params) {
-    var ctl = new AbortController(), timer = setTimeout(function () { ctl.abort(); }, 45000);
+    var ctl = new AbortController(), timer = setTimeout(function () { ctl.abort(); }, 70000);
     try {
       var r = await fetch('https://api.telegram.org/bot' + load().token + '/' + method, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(params || {}), signal: ctl.signal });
       var j = await r.json();
@@ -108,10 +108,12 @@
   }
   async function loop(run) {
     hold(true);
+    var wait = 8000; // sem internet, espera cada vez mais (até 1 min)
     while (run === running) {
       try {
-        var updates = await api('getUpdates', { offset: load().offset || 0, timeout: 25, allowed_updates: ['message'] });
+        var updates = await api('getUpdates', { offset: load().offset || 0, timeout: 50, allowed_updates: ['message'] });
         if (run !== running) return;
+        wait = 8000;
         status = load().owner ? 'Conectado.' : 'Aguardando você enviar ao bot:\n/start ' + load().code;
         for (var u of updates) {
           patch({ offset: u.update_id + 1 }); // antes de executar, para não repetir o pedido se o app fechar
@@ -123,7 +125,8 @@
         if (run !== running) return;
         if (e.code === 401 || e.code === 404) { status = 'Token do bot inválido. Confira no @BotFather.'; patch({ on: false }); hold(false); return; }
         status = e.code === 409 ? 'Este bot já está sendo usado em outro lugar.' : 'Sem conexão com o Telegram, tentando de novo...';
-        await sleep(8000);
+        await sleep(wait);
+        wait = Math.min(wait * 2, 60000);
       }
     }
   }

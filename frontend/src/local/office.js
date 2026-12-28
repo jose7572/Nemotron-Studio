@@ -219,7 +219,7 @@
       if (!alive || !wrap.isConnected) return;
       requestAnimationFrame(frame);
       var dt = (t - last) / 1000;
-      if (dt < 0.032) return; // 30 quadros por segundo bastam
+      if (dt < 0.048) return; // 20 quadros por segundo bastam e gastam menos bateria
       last = t; dt = Math.min(dt, 0.1);
       var now = Date.now();
       if (now > refreshAt) { refreshAt = now + 1000; load(now); window.__officeChat(pid); }

@@ -4,7 +4,7 @@ from playwright.sync_api import sync_playwright
 
 DIST = pathlib.Path(__file__).resolve().parent.parent / 'dist'
 CORS = {'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': '*'}
-state = {'reviews': 0, 'plan': None, 'updates': [], 'sent': [], 'down': False, 'bad': 0}
+state = {'reviews': 0, 'plan': None, 'updates': [], 'sent': [], 'down': False, 'bad': 0, 'posts': []}
 
 
 def answer(body):
@@ -63,6 +63,7 @@ def route(r):
             state['bad'] -= 1
             return r.fulfill(status=400, headers=CORS, body='{}')
         elif 'integrate' in url:
+            state['posts'].append(json.loads(r.request.post_data).__str__())
             body = {'choices': [{'message': {'content': answer(r.request.post_data_json)}}]}
         else:
             body = {'query': {'search': [{'title': 't', 'snippet': 's'}]}}
@@ -133,6 +134,7 @@ with sync_playwright() as p:
     assert not any('SEGREDO' in m['content'] for m in d['messages'])
     assert any(f['path'] == 'pulo.wav' for f in d['files']) and any(f['path'].endswith('.png') for f in d['files'])
     assert any('Pesquisei' in m['content'] for m in d['messages'])
+    assert not any('=== Arquivo: relatorio-' in p for p in state['posts'])
     assert len([m for m in d['messages'] if m['content'].startswith('📸 boneco.geo.json')]) == 1
     assert not any(f['path'].startswith('print-') for f in d['files'])
     assert d['tasks'] == []
