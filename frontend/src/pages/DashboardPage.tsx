@@ -52,9 +52,9 @@ export function DashboardPage() {
   return (
     <div className="space-y-6">
       <div className="flex items-center justify-between gap-2">
-        <h1 className="text-2xl font-bold text-white">Meus Projetos</h1>
+        <h1 className="text-xl font-bold text-white">Meus Projetos</h1>
         {projects.length > 0 && (
-          <button onClick={() => setIsCreating(true)} className="btn-primary">
+          <button onClick={() => setIsCreating(true)} className="btn-primary whitespace-nowrap">
             <Plus className="w-5 h-5" /> Novo projeto
           </button>
         )}
@@ -138,7 +138,7 @@ function ProjectCard({ project, onClick }: { project: any; onClick: () => void }
       <Card className="flex items-center gap-3">
         <div className="flex-1 min-w-0">
           <h3 className="text-lg font-semibold text-white truncate">{project.name}</h3>
-          <p className="text-sm text-dark-400">{project.agent_count || 0} agentes · {project.task_count || 0} tarefas</p>
+          <p className="text-sm text-dark-400">{project.agent_count || 0} {project.agent_count === 1 ? 'agente' : 'agentes'} · {project.task_count || 0} {project.task_count === 1 ? 'tarefa' : 'tarefas'}</p>
         </div>
         <button
           aria-label="Apagar projeto"

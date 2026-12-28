@@ -115,7 +115,7 @@ export function Layout({ children }: { children?: ReactNode }) {
         sidebarOpen ? 'lg:ml-64' : 'lg:ml-0'
       )}>
         {/* Top bar */}
-        <header className={cn(location.pathname.startsWith('/project') && 'hidden', 'flex items-center justify-between h-16 px-4 lg:px-6 bg-dark-900/50 border-b border-dark-700 z-10')}>
+        <header className={cn('flex items-center justify-between h-16 px-4 lg:px-6 bg-dark-900/50 border-b border-dark-700 z-10', location.pathname.startsWith('/project') && 'hidden')}>
           <button
             onClick={() => setSidebarOpen(!sidebarOpen)}
             className="lg:hidden p-2 rounded-lg text-dark-400 hover:text-white hover:bg-dark-800"

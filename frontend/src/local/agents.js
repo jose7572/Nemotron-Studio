@@ -1160,7 +1160,7 @@
       var fields = el('div'), chips = [];
       var row = el('div', { style: 'display:flex;gap:8px;overflow-x:auto;padding:6px 2px;scroll-snap-type:x mandatory' });
       function draw() {
-        chips.forEach(function (c, n) { var on = n === counts[t]; c.style.background = on ? '#0284c7' : 'transparent'; c.style.color = on ? '#fff' : ''; });
+        chips.forEach(function (c, n) { var on = n === counts[t]; c.style.background = on ? '#1a7f56' : 'transparent'; c.style.color = on ? '#fff' : ''; });
         var inputs = [];
         for (var i = 0; i < counts[t]; i++) (function (i) {
           if (!names[t][i]) names[t][i] = ROLES[t] + ' ' + (i + 1);

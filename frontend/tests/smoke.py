@@ -114,7 +114,7 @@ with sync_playwright() as p:
 
     state['plan'] = json.dumps({'reply': 'Dividi', 'tasks': [{'agent_id': ids[k], 'title': t, 'description': 'x'} for k, t in [('programmer', 'Codigo'), ('designer', 'Arte'), ('sound', 'Som')]]})
     page.get_by_role('button', name='Chat', exact=True).click()
-    box = page.get_by_placeholder('Digite sua mensagem para o Diretor...')
+    box = page.get_by_placeholder('Peça ao Diretor...')
     box.fill('faça')
     page.keyboard.press('Enter')
     page.get_by_role('button', name='Automático').wait_for()

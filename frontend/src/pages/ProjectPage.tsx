@@ -442,7 +442,7 @@ function ChatTab({
           <input
             type="text"
             className="input flex-1"
-            placeholder="Digite sua mensagem para o Diretor..."
+            placeholder="Peça ao Diretor..."
             style={{ minWidth: 0 }}
             value={chatInput}
             onChange={(e) => setChatInput(e.target.value)}
