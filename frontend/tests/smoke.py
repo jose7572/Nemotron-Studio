@@ -256,6 +256,7 @@ with sync_playwright() as p:
     page.get_by_role('button', name='Tentar de novo').click()
     page.wait_for_function("!JSON.parse(localStorage['nemotron-local-db']).tasks.some(t => t.title === 'Falha')")
     step('tentar de novo')
+    page.wait_for_timeout(8000)  # o resumo do lote anterior não pode consumir o próximo plano
 
     state['plan'] = json.dumps({'reply': 'Dividi', 'tasks': [{'funcao': 'programmer', 'title': 'Reserva', 'description': 'x'}]})
     box.fill('tarefa que usa o reserva')
