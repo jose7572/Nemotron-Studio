@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.1
+
+- Corrigido: a tarefa falhava com "Cannot redefine property: job" quando a NVIDIA dava erro 503 três vezes seguidas
+
 ## 2.0.0 (2026-12-28)
 
 Grande atualização: o app Android passa a funcionar sozinho no celular, com uma equipe de agentes que trabalha de verdade nos arquivos.
