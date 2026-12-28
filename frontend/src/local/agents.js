@@ -77,7 +77,7 @@
       if (!Array.isArray(m.content)) return m;
       return { role: m.role, content: m.content.filter(function (c) { return c.type === 'text'; }).map(function (c) { return c.text; }).join('\n') + '\n\n(As imagens não puderam ser enviadas agora. Não afirme que as viu.)' };
     });
-    if (job) Object.defineProperty(light[0], 'job', { value: job, configurable: true });
+    if (job && !light[0].job) Object.defineProperty(light[0], 'job', { value: job, configurable: true });
     return light;
   }
 
