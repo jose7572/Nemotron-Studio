@@ -135,7 +135,7 @@
   window.__telegram = function () {
     var el = function (tag, attrs, text) { var n = document.createElement(tag); for (var k in attrs) n.setAttribute(k, attrs[k]); if (text) n.textContent = text; return n; };
     var c = load();
-    var box = el('div', { class: 'card', style: 'width:100%;max-width:28rem;max-height:85vh;overflow:auto;background:' + (document.documentElement.classList.contains('dark') ? '#0f172a' : '#fff') });
+    var box = el('div', { class: 'card', style: 'width:100%;max-width:28rem;max-height:85vh;overflow:auto;background:' + (document.documentElement.classList.contains('dark') ? '#19191c' : '#fff') });
     var wrap = el('div', { style: 'position:fixed;inset:0;z-index:100;background:#0009;display:flex;align-items:center;justify-content:center;padding:16px' });
     var token = el('input', { class: 'input', type: 'password', placeholder: 'Token do @BotFather', autocomplete: 'off', style: 'margin-top:8px' });
     var groq = el('input', { class: 'input', type: 'password', placeholder: 'Chave da Groq (para áudio)', autocomplete: 'off', style: 'margin-top:8px' });

@@ -139,7 +139,7 @@
     return n;
   }
   function modal(title) {
-    var box = el('div', { class: 'card', style: 'width:100%;max-width:28rem;max-height:85vh;overflow:auto;background:' + (document.documentElement.classList.contains('dark') ? '#0f172a' : '#fff') },
+    var box = el('div', { class: 'card', style: 'width:100%;max-width:28rem;max-height:85vh;overflow:auto;background:' + (document.documentElement.classList.contains('dark') ? '#19191c' : '#fff') },
       [el('h3', { class: 'text-lg font-semibold text-white', style: 'margin-bottom:12px' }, [title])]);
     var wrap = el('div', { style: 'position:fixed;inset:0;z-index:100;background:#0009;display:flex;align-items:center;justify-content:center;padding:16px' }, [box]);
     document.body.append(wrap);
@@ -191,7 +191,7 @@
     var cancel, seconds = 0, label = el('span', {}, [agent.name + ' está pensando...']);
     var stopped = new Promise(function (_, no) { cancel = no; });
     stopped.catch(function () {});
-    var wait = el('div', { class: 'card text-dark-200', style: 'position:fixed;left:12px;right:12px;bottom:90px;z-index:90;padding:8px 16px;display:flex;justify-content:space-between;align-items:center;gap:8px;background:' + (document.documentElement.classList.contains('dark') ? '#0f172a' : '#fff') },
+    var wait = el('div', { class: 'card text-dark-200', style: 'position:fixed;left:12px;right:12px;bottom:90px;z-index:90;padding:8px 16px;display:flex;justify-content:space-between;align-items:center;gap:8px;background:' + (document.documentElement.classList.contains('dark') ? '#19191c' : '#fff') },
       [label, el('button', { type: 'button', class: 'btn-ghost text-sm', onclick: function () { cancel(new Error('Cancelado.')); } }, ['Cancelar'])]);
     document.body.append(wait);
     var clock = setInterval(function () {
@@ -497,7 +497,7 @@
     var d = db(), undo = (d.undo || {})[pid];
     if (!undo || !undo.items.length) { window.alert('Não há alterações dos agentes para desfazer.'); return; }
     if (d.tasks.some(function (t) { return t.project_id === pid && t.status === 'in_progress'; })) { window.alert('Pare as tarefas antes de desfazer.'); return; }
-    if (!window.confirm('Voltar ' + undo.items.length + ' arquivo(s) para como estavam antes do último pedido?')) return;
+    if (!await window.__confirm('Voltar ' + undo.items.length + ' arquivo(s) para como estavam antes do último pedido?', 'Desfazer')) return;
     try {
       for (var item of undo.items) {
         if (item.key) {
@@ -887,12 +887,12 @@
     var audio = /^audio\//.test(blob.type);
     host.replaceChildren(audio ? el('audio', { src: URL.createObjectURL(blob), controls: '', style: 'max-width:100%;margin-top:8px' })
       : el('img', { src: URL.createObjectURL(blob), alt: 'Imagem gerada', style: (blob.size < 20000 ? 'width:192px;image-rendering:pixelated;' : '') + 'max-width:100%;border-radius:8px;margin-top:8px' }),
-      el('button', { type: 'button', class: 'btn-ghost text-sm', onclick: function () { db().files.some(function (f) { return f.id === id; }) ? window.__download(id) : deliver('print-' + id + '.png', 'image/png', blob); } }, ['⬇ Baixar']));
+      el('button', { type: 'button', class: 'btn-ghost text-sm', onclick: function () { db().files.some(function (f) { return f.id === id; }) ? window.__download(id) : deliver('print-' + id + '.png', 'image/png', blob); } }, ['Baixar']));
   };
 
   var queued = {}, chain = Promise.resolve();
   function pill(text) {
-    var p = el('div', { class: 'card text-dark-200', style: 'position:fixed;left:12px;right:12px;bottom:90px;z-index:90;padding:8px 16px;text-align:center;pointer-events:none;background:' + (document.documentElement.classList.contains('dark') ? '#0f172a' : '#fff') }, [text]);
+    var p = el('div', { class: 'card text-dark-200', style: 'position:fixed;left:12px;right:12px;bottom:90px;z-index:90;padding:8px 16px;text-align:center;pointer-events:none;background:' + (document.documentElement.classList.contains('dark') ? '#19191c' : '#fff') }, [text]);
     document.body.append(p);
     return p;
   }
@@ -950,7 +950,7 @@
         wait = pill(a.name + ' trabalhando em "' + task.title + '"...');
         working[a.id] = task.title;
         job.notify = (function (node) { return function (text) { node.textContent = text; }; })(wait.firstChild);
-        controls(wait, [['✖ Cancelar tarefa', function () { window.__stop(pid, taskId); }], ['⏹ Parar tudo', function () { window.__stop(pid); }]]);
+        controls(wait, [['Cancelar tarefa', function () { window.__stop(pid, taskId); }], ['Parar tudo', function () { window.__stop(pid); }]]);
         var draws = a.agent_type === 'designer' ? ' Você desenha TODA imagem pixel por pixel, inclusive ícones, texturas, logos e ilustrações; não existe gerador de imagens. Um bloco por imagem, assim:\n<textura caminho="pasta/textures/items/nome.png">\n.=transparente\na=#aee6ff\nb=#3a7bd5\n......aa........\n(uma linha por linha de pixels, todas com a mesma largura)\n</textura>\nUse 16x16 para itens e blocos e até 64x64 para artes maiores, no caminho exato que os arquivos do projeto esperam.' :
           a.agent_type === 'modeler' ? ' Você modela por código, em arquivos JSON que podem ser editados depois: geometria do Minecraft Bedrock ("minecraft:geometry" com bones e cubes de origin e size) ou modelo Java ("elements" com from e to). Para outros projetos use o formato Bedrock. Para mudar um modelo existente, edite o arquivo. O app mostra um print do modelo no chat.' :
           a.agent_type === 'sound' ? ' Você cria efeitos sonoros sintetizados. Para cada som escreva uma única linha: SOM: {"nome":"pulo","notas":[{"f":300,"f2":700,"d":0.15,"onda":"square","v":0.4}]}' : '';
@@ -1005,7 +1005,7 @@
     var project = d.projects.find(function (p) { return p.id === pid; });
     batch.summarizing = true; save(d);
     var wait = pill(director.name + ' conferindo o trabalho...'), text = '', report, faults = '';
-    if (batch.auto && window.__mode(pid).loop) controls(wait, [['⏹ Parar novas rodadas', function () { window.__setLoop(pid, false); wait.textContent = 'Encerrando sem novas rodadas...'; }]]);
+    if (batch.auto && window.__mode(pid).loop) controls(wait, [['Parar novas rodadas', function () { window.__setLoop(pid, false); wait.textContent = 'Encerrando sem novas rodadas...'; }]]);
     try {
       await talking;
       batch = db().batches[id];
@@ -1130,8 +1130,8 @@
   }
   window.__refresh = refresh;
 
-  window.__del = function (list, id, pid) {
-    if (!window.confirm(list === 'agents' ? 'Apagar este agente?' : 'Apagar esta tarefa?')) return;
+  window.__del = async function (list, id, pid) {
+    if (!await window.__confirm(list === 'agents' ? 'Apagar este agente?' : 'Apagar esta tarefa?', 'Apagar')) return;
     var d = db(), gone = d[list].find(function (x) { return x.id === id; });
     d[list] = d[list].filter(function (x) { return x.id !== id; });
     if (list === 'agents') dropFromTasks(d, [id]);
@@ -1179,7 +1179,7 @@
       card.append(el('p', { class: 'label', style: 'margin-top:14px' }, [ROLES[t]]), row, fields);
       draw();
     });
-    card.append(button('Salvar equipe', 'btn-primary', function () {
+    card.append(button('Salvar equipe', 'btn-primary', async function () {
       var d = db(), removed = [];
       types.forEach(function (t) {
         for (var i = 0; i < Math.max(counts[t], current[t].length); i++) {
@@ -1189,7 +1189,7 @@
           else d.agents.push({ id: ++d.seq, project_id: pid, agent_type: t, name: name, status: 'idle', created_at: new Date().toISOString() });
         }
       });
-      if (removed.length && !window.confirm('Isso vai apagar ' + removed.length + ' agente(s). Continuar?')) return;
+      if (removed.length && !await window.__confirm('Isso vai apagar ' + removed.length + ' agente(s).', 'Apagar e salvar')) return;
       d.agents = d.agents.filter(function (a) { return removed.indexOf(a.id) < 0; });
       dropFromTasks(d, removed);
       save(d); delete host.dataset.ready; refresh(pid);
@@ -1227,9 +1227,9 @@
     input.click();
   };
 
-  window.__delProject = function (id, name) {
+  window.__delProject = async function (id, name) {
     if (Object.keys(queued).length) { window.alert('Espere os agentes terminarem antes de apagar um projeto.'); return; }
-    if (!window.confirm('Apagar o projeto "' + name + '" com tarefas, chat e arquivos? Não dá para desfazer.')) return;
+    if (!await window.__confirm('Apagar o projeto "' + name + '" com tarefas, chat e arquivos? Não dá para desfazer.', 'Apagar projeto')) return;
     var d = db();
     d.files.forEach(function (f) { if (f.project_id === id && f.stored) window.__dropBlob(f.id); });
     d.messages.forEach(function (m) { if (m.project_id === id && m.image) window.__dropBlob(m.image); });

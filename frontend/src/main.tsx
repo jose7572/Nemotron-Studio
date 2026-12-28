@@ -8,6 +8,8 @@ import './index.css'
 import './local/agents.js'
 import './local/office.js'
 // @ts-ignore
+import './local/ui.js'
+// @ts-ignore
 import './local/telegram.js'
 // @ts-ignore
 import './local/api.js'

@@ -80,6 +80,12 @@ with sync_playwright() as p:
     page.route('**/*', route)
     db = lambda: page.evaluate("JSON.parse(localStorage['nemotron-local-db'])")
     step = lambda s: print('OK', s, flush=True)
+    SHOTS = DIST.parent / 'shots'
+    SHOTS.mkdir(exist_ok=True)
+
+    def shot(name):
+        page.wait_for_timeout(600)
+        page.screenshot(path=str(SHOTS / (name + '.png')))
 
     page.goto('https://localhost/register')
     for i in range(page.locator('input').count()):
@@ -92,9 +98,10 @@ with sync_playwright() as p:
     page.get_by_placeholder('Ex: Meu App Mobile').fill('Teste')
     page.get_by_role('button', name='Criar', exact=True).click()
     page.get_by_role('heading', name='Teste').click()
+    shot('1-chat-vazio')
     step('cadastro e projeto')
 
-    page.get_by_role('button', name='Agentes').click()
+    page.get_by_role('button', name='Equipe', exact=True).click()
     for n in ['1 Designer', '1 Programador', '1 Sound-Maker', '1 Testador', '2 Supervisor']:
         page.get_by_label(n, exact=True).click()
     assert page.get_by_label('3 Supervisor', exact=True).count() == 0
@@ -102,10 +109,11 @@ with sync_playwright() as p:
     page.wait_for_timeout(500)
     ids = {a['agent_type']: a['id'] for a in db()['agents']}
     state['prog'] = ids['programmer']
+    shot('2-equipe')
     step('equipe')
 
     state['plan'] = json.dumps({'reply': 'Dividi', 'tasks': [{'agent_id': ids[k], 'title': t, 'description': 'x'} for k, t in [('programmer', 'Codigo'), ('designer', 'Arte'), ('sound', 'Som')]]})
-    page.get_by_role('button', name='Chat').click()
+    page.get_by_role('button', name='Chat', exact=True).click()
     box = page.get_by_placeholder('Digite sua mensagem para o Diretor...')
     box.fill('faça')
     page.keyboard.press('Enter')
@@ -133,19 +141,19 @@ with sync_playwright() as p:
                 z.writestr(n, c)
         return b.getvalue()
     addon = mk({'bp.mcpack': mk({'manifest.json': '{"modules":[{"type":"data"}]}', 'functions/a.mcfunction': 'say ANTIGO'}), 'rp.mcpack': mk({'manifest.json': '{"modules":[{"type":"resources"}]}', 'textures/t.png': bytes(range(256))})})
-    page.get_by_role('button', name='Arquivos').click()
+    page.get_by_role('button', name='Arquivos', exact=True).click()
     with page.expect_file_chooser() as chooser:
-        page.get_by_text('⬆ Enviar').click()
+        page.get_by_text('Enviar arquivos').click()
     chooser.value.set_files([{'name': 'm.mcaddon', 'mimeType': 'application/octet-stream', 'buffer': addon}])
-    page.get_by_text('📁 m.mcaddon').click()
+    page.get_by_role('button', name='m.mcaddon', exact=True).click()
     assert page.get_by_text('a.mcfunction').count() == 0
-    page.get_by_text('📁 BP · bp.mcpack').click()
-    page.get_by_text('📁 RP · rp.mcpack').wait_for()
-    page.get_by_text('📁 functions').click()
+    page.get_by_role('button', name='BP · bp.mcpack', exact=True).click()
+    page.get_by_role('button', name='RP · rp.mcpack', exact=True).wait_for()
+    page.get_by_role('button', name='functions', exact=True).click()
     page.get_by_text('a.mcfunction').wait_for()
     state['plan'] = json.dumps({'reply': 'Dividi', 'tasks': [{'funcao': 'programmer', 'title': 'Pacote', 'description': 'x'}]})
     state['reviews'] = 1
-    page.get_by_role('button', name='Chat').click()
+    page.get_by_role('button', name='Chat', exact=True).click()
     box.fill('mude o addon')
     page.keyboard.press('Enter')
     page.get_by_role('button', name='Automático').click()
@@ -160,11 +168,11 @@ with sync_playwright() as p:
     step('mcaddon aberto, editado e fechado')
 
     jar = mk({'META-INF/MANIFEST.MF': 'x', 'com/A.class': bytes(range(200)), 'assets/m/lang/en_us.json': '{}'})
-    page.get_by_role('button', name='Arquivos').click()
+    page.get_by_role('button', name='Arquivos', exact=True).click()
     with page.expect_file_chooser() as chooser:
-        page.get_by_text('⬆ Enviar').click()
+        page.get_by_text('Enviar arquivos').click()
     chooser.value.set_files([{'name': 'mod.jar', 'mimeType': 'application/java-archive', 'buffer': jar}])
-    page.get_by_text('📁 mod.jar').wait_for()
+    page.get_by_role('button', name='mod.jar', exact=True).wait_for()
     assert not any(f['name'] == 'A.class' for f in db()['files'])
     pack = [f for f in db()['files'] if f['name'] == 'mod.jar'][0]['id']
     with page.expect_download() as got:
@@ -174,11 +182,12 @@ with sync_playwright() as p:
     step('pastas BP/RP e mod .jar')
 
     with page.expect_download() as got:
-        page.get_by_text('Baixar tudo (.zip)').click()
+        page.get_by_text('Baixar tudo').click()
     out = zipfile.ZipFile(got.value.path())
     names = out.namelist()
     assert out.testzip() is None and 'mod.jar' in names and 'm.mcaddon' in names, names
     assert not any(n.startswith(('mod.jar/', 'm.mcaddon/', 'relatorio-')) for n in names), names
+    shot('3-arquivos')
     step('baixar tudo em zip')
 
     # desfazer o último pedido (o do mcaddon)
@@ -186,14 +195,15 @@ with sync_playwright() as p:
         f = [x for x in db()['files'] if x['path'].endswith('functions/a.mcfunction')][0]
         return page.evaluate("""async id=>new Promise(ok=>{const o=indexedDB.open('nemotron-files',1);o.onsuccess=()=>{const r=o.result.transaction('blobs').objectStore('blobs').get(id);r.onsuccess=()=>r.result.text().then(ok)}})""", f['id'])
     assert mcfunction() == 'say NOVO'
-    page.get_by_role('button', name='Arquivos').click()
-    page.get_by_text('Desfazer alterações dos agentes').click()
+    page.get_by_role('button', name='Arquivos', exact=True).click()
+    page.get_by_role('button', name='Desfazer', exact=True).click()
+    page.get_by_role('dialog').get_by_role('button', name='Desfazer').click()
     page.wait_for_function("!JSON.parse(localStorage['nemotron-local-db']).undo[1]")
     assert mcfunction() == 'say ANTIGO', mcfunction()
     assert any('Verificação automática' in m['content'] for m in db()['messages'])
     step('desfazer e verificação do addon')
 
-    page.get_by_role('button', name='Chat').click()
+    page.get_by_role('button', name='Chat', exact=True).click()
     with page.expect_download():
         page.get_by_text('Baixar relatório').first.click()
     page.get_by_role('button', name='Debate').click()
@@ -203,7 +213,7 @@ with sync_playwright() as p:
     page.mouse.move(200, 300); page.mouse.down(); page.mouse.move(300, 340); page.mouse.up()
     page.get_by_role('button', name='✕ Fechar').click()
     assert page.locator('#office3d').count() == 0
-    page.get_by_role('button', name='Tarefas').click()
+    page.get_by_role('button', name='Tarefas', exact=True).click()
     page.get_by_role('switch').click()
     assert not db()['projects'][0]['loop']
     assert not errors, errors
@@ -211,12 +221,19 @@ with sync_playwright() as p:
 
     state['down'] = True
     state['plan'] = json.dumps({'reply': 'Dividi', 'tasks': [{'funcao': 'programmer', 'title': 'Travada', 'description': 'x'}]})
-    page.get_by_role('button', name='Chat').click()
+    page.get_by_role('button', name='Chat', exact=True).click()
     box.fill('tarefa que trava')
     page.keyboard.press('Enter')
     page.get_by_role('button', name='Automático').click()
-    page.get_by_role('button', name='✖ Cancelar tarefa').click()
-    page.get_by_role('button', name='✖ Cancelar tarefa').wait_for(state='detached')
+    page.get_by_role('button', name='Cancelar tarefa').click()
+    page.get_by_role('button', name='Cancelar tarefa').wait_for(state='detached')
+    page.get_by_role('button', name='Tarefas', exact=True).click()
+    shot('4-tarefas')
+    page.get_by_role('button', name='Chat', exact=True).click()
+    shot('5-chat')
+    page.get_by_role('button', name='Voltar aos projetos').click()
+    shot('6-projetos')
+    page.get_by_role('heading', name='Teste').click()
     task = [x for x in db()['tasks'] if x['title'] == 'Travada'][0]
     assert task['status'] == 'pending' and not task['auto'], task
     state['down'] = False

@@ -24,8 +24,8 @@ export function Layout({ children }: { children?: ReactNode }) {
   }, [darkMode])
   
   const navigation = [
-    { href: '/', label: 'Dashboard', icon: LayoutDashboard },
-    { href: '/settings', label: 'Settings', icon: Settings },
+    { href: '/', label: 'Projetos', icon: LayoutDashboard },
+    { href: '/settings', label: 'Ajustes', icon: Settings },
   ]
   
   return (
@@ -33,7 +33,7 @@ export function Layout({ children }: { children?: ReactNode }) {
       {/* Mobile sidebar overlay */}
       <div
         className={cn(
-          'fixed inset-0 z-40 bg-black/50 backdrop-blur-sm lg:hidden transition-opacity',
+          'fixed inset-0 z-40 bg-black/50 lg:hidden transition-opacity',
           sidebarOpen ? 'opacity-100 pointer-events-auto' : 'opacity-0 pointer-events-none'
         )}
         onClick={() => setSidebarOpen(false)}
@@ -43,18 +43,18 @@ export function Layout({ children }: { children?: ReactNode }) {
       {/* Sidebar */}
       <aside
         className={cn(
-          'fixed lg:static z-50 flex flex-col h-screen w-64 bg-dark-900/95 backdrop-blur-xl border-r border-dark-700 transition-all duration-300',
+          'fixed lg:static z-50 flex flex-col h-screen w-64 bg-dark-900/95 border-r border-dark-700 transition-all duration-300',
           sidebarOpen ? 'translate-x-0' : '-translate-x-full lg:translate-x-0'
         )}
       >
         {/* Logo */}
         <div className="flex items-center gap-3 p-4 border-b border-dark-700">
-          <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-primary-500 to-primary-700 flex items-center justify-center">
+          <div className="w-10 h-10 rounded-xl bg-primary-600 flex items-center justify-center">
             <Brain className="w-6 h-6 text-white" />
           </div>
           <div>
             <h1 className="font-bold text-lg text-white">Nemotron Studio</h1>
-            <p className="text-xs text-dark-500">AI Development Environment</p>
+            <p className="text-xs text-dark-500">Sua equipe de agentes</p>
           </div>
         </div>
         
@@ -86,7 +86,7 @@ export function Layout({ children }: { children?: ReactNode }) {
             className="sidebar-link w-full justify-start"
           >
             {darkMode ? <Sun className="w-5 h-5" /> : <Moon className="w-5 h-5" />}
-            <span>{darkMode ? 'Light Mode' : 'Dark Mode'}</span>
+            <span>{darkMode ? 'Modo claro' : 'Modo escuro'}</span>
           </button>
           
           <div className="flex items-center gap-3 px-3 py-2">
@@ -104,7 +104,7 @@ export function Layout({ children }: { children?: ReactNode }) {
             className="sidebar-link w-full justify-start text-red-400 hover:bg-red-500/10"
           >
             <LogOut className="w-5 h-5" />
-            <span>Sign Out</span>
+            <span>Sair</span>
           </button>
         </div>
       </aside>
@@ -115,7 +115,7 @@ export function Layout({ children }: { children?: ReactNode }) {
         sidebarOpen ? 'lg:ml-64' : 'lg:ml-0'
       )}>
         {/* Top bar */}
-        <header className="flex items-center justify-between h-16 px-4 lg:px-6 bg-dark-900/50 backdrop-blur-xl border-b border-dark-700 z-10">
+        <header className={cn(location.pathname.startsWith('/project') && 'hidden', 'flex items-center justify-between h-16 px-4 lg:px-6 bg-dark-900/50 border-b border-dark-700 z-10')}>
           <button
             onClick={() => setSidebarOpen(!sidebarOpen)}
             className="lg:hidden p-2 rounded-lg text-dark-400 hover:text-white hover:bg-dark-800"
@@ -126,15 +126,10 @@ export function Layout({ children }: { children?: ReactNode }) {
           
           <div className="flex-1 lg:hidden" />
           
-          <div className="flex items-center gap-4">
-            <div className="hidden sm:block text-sm text-dark-400">
-              {location.pathname === '/' ? 'Dashboard' : 'Project'}
-            </div>
-          </div>
         </header>
         
         {/* Page content */}
-        <div className="flex-1 overflow-auto p-4 lg:p-6">
+        <div className={cn('flex-1 overflow-auto', location.pathname.startsWith('/project') ? '' : 'p-4 lg:p-6')}>
           {children || <Outlet />}
         </div>
       </main>
