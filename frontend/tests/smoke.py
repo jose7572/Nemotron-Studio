@@ -271,8 +271,7 @@ with sync_playwright() as p:
         page.get_by_role('dialog').get_by_role('button', name='Restaurar').click()
     after = db()
     assert [p['name'] for p in after['projects']] == ['Teste'] and len(after['files']) == len(before['files'])
-    page.get_by_text('Meus Projetos').wait_for()
-    page.evaluate("history.pushState({}, '', '/settings'); dispatchEvent(new PopStateEvent('popstate'))")
+    page.get_by_text('Fazer backup').wait_for()
     step('backup e restauração')
 
     page.get_by_role('button', name='Conectar ao Telegram').click()
