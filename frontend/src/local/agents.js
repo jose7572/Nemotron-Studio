@@ -2,6 +2,7 @@
 (function () {
   var KEY = 'nemotron-nvidia-key', DB = 'nemotron-local-db';
   var URL_ = 'https://integrate.api.nvidia.com/v1/chat/completions', MODEL = 'nvidia/nemotron-3.5-super-vl-120b-a12b';
+  var BACKUP = 'nvidia/nemotron-3-super-120b-a12b'; // reserva: só texto
   var ROLES = { director: 'Diretor', designer: 'Designer', modeler: 'Modelador', programmer: 'Programador', organizer: 'Organizador', sound: 'Sound-Maker', animator: 'Animador', tester: 'Testador', supervisor: 'Supervisor' };
   var MAX = { supervisor: 2 };
   var db = function () { return JSON.parse(localStorage.getItem(DB)); };
@@ -33,24 +34,28 @@
   async function ask(messages, key, maxTokens, effort, part) {
     key = key || getKey();
     if (!key) throw new Error('Coloque sua API key da NVIDIA em Settings.');
-    var res;
+    var res, model = MODEL;
     for (var attempt = 1; ; attempt++) {
       await slot();
       if (messages[0].job && messages[0].job.cancelled) throw new Error('Cancelado.');
       try {
         res = await http('POST', URL_, { Authorization: 'Bearer ' + key, 'Content-Type': 'application/json', Accept: 'application/json' },
-          { model: MODEL, messages: messages, max_tokens: maxTokens || 16000, temperature: 0.6, stream: false, reasoning_effort: effort || 'low' });
+          { model: model, messages: model === BACKUP ? withoutImages(messages) : messages, max_tokens: maxTokens || 16000, temperature: 0.6, stream: false, reasoning_effort: effort || 'low' });
       } catch (e) {
         if (attempt < 3) { await sleep(5000 * attempt); continue; }
         throw new Error('Sem resposta da NVIDIA. Verifique a internet. (' + e.message + ')');
       }
       if ((res.status === 429 || res.status >= 500) && attempt < (res.status === 503 ? 8 : 5)) {
-        var delay = Math.min(15000 * attempt, 60000), job = messages[0].job;
-        if (res.status === 503 && attempt === 3) messages = withoutImages(messages);
-        if (job && job.log) job.log('NVIDIA respondeu erro ' + res.status + '. Nova tentativa em ' + delay / 1000 + ' s.');
-        if (job && job.notify) job.notify('NVIDIA instável, tentando de novo em ' + delay / 1000 + ' s (' + attempt + ')');
+        var job = messages[0].job;
+        if (res.status !== 429) model = model === MODEL ? BACKUP : MODEL; // servidor falhou: alterna com o reserva
+        var delay = res.status !== 429 && attempt === 1 ? 3000 : Math.min(15000 * attempt, 60000);
+        var next = model === BACKUP ? ' com o modelo reserva (Nemotron 3 Super)' : '';
+        if (job && job.log) job.log('NVIDIA respondeu erro ' + res.status + '. Nova tentativa' + next + ' em ' + delay / 1000 + ' s.');
+        if (job && job.notify) job.notify('NVIDIA instável, tentando de novo' + next + ' em ' + delay / 1000 + ' s (' + attempt + ')');
         await sleep(delay); continue;
       }
+      // reserva indisponível para esta chave: volta para o principal
+      if (model === BACKUP && res.status >= 400 && res.status !== 429 && attempt < 5) { model = MODEL; await sleep(3000); continue; }
       break;
     }
     var status = res.status, data = res.data;

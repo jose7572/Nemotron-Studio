@@ -59,6 +59,8 @@ def route(r):
             return r.fulfill(status=204, headers=CORS)
         if 'integrate' in url and state['down'] and 'Sua tarefa: Travada' in r.request.post_data:
             return r.fulfill(status=503, headers=CORS, body='{}')
+        elif 'integrate' in url and 'Sua tarefa: Reserva' in r.request.post_data and 'nemotron-3.5' in r.request.post_data_json['model']:
+            return r.fulfill(status=503, headers=CORS, body='{}')
         elif 'integrate' in url and state['bad'] and 'Sua tarefa: Falha' in r.request.post_data:
             state['bad'] -= 1
             return r.fulfill(status=400, headers=CORS, body='{}')
@@ -254,6 +256,14 @@ with sync_playwright() as p:
     page.get_by_role('button', name='Tentar de novo').click()
     page.wait_for_function("!JSON.parse(localStorage['nemotron-local-db']).tasks.some(t => t.title === 'Falha')")
     step('tentar de novo')
+
+    state['plan'] = json.dumps({'reply': 'Dividi', 'tasks': [{'funcao': 'programmer', 'title': 'Reserva', 'description': 'x'}]})
+    box.fill('tarefa que usa o reserva')
+    page.keyboard.press('Enter')
+    page.get_by_role('button', name='Automático').click()
+    page.wait_for_function("!JSON.parse(localStorage['nemotron-local-db']).tasks.some(t => t.title === 'Reserva')", timeout=60000)
+    assert any('Sua tarefa: Reserva' in x and 'nemotron-3-super' in x for x in state['posts'])
+    step('modelo reserva')
 
     page.get_by_role('button', name='Tarefas', exact=True).click()
     page.get_by_role('button', name='Atividade', exact=True).click()

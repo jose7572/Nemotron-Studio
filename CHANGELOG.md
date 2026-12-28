@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.1.0
+
+- Modelo reserva: quando a NVIDIA falha no Nemotron 3.5 Super VL, o app tenta o Nemotron 3 Super (só texto)
+
 ## 2.0.1
 
 - Corrigido: a tarefa falhava com "Cannot redefine property: job" quando a NVIDIA dava erro 503 três vezes seguidas
