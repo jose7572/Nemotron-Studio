@@ -85,7 +85,7 @@ with sync_playwright() as p:
 
     def shot(name):
         page.wait_for_timeout(600)
-        page.screenshot(path=str(SHOTS / (name + '.png')))
+        page.screenshot(path=str(SHOTS / (name + '.jpg')), type='jpeg', quality=55)
 
     page.goto('https://localhost/register')
     for i in range(page.locator('input').count()):

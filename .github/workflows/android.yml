@@ -39,6 +39,9 @@ jobs:
         with:
           name: telas
           path: frontend/shots
+      - name: Telas no log (para conferir o visual)
+        if: always()
+        run: for f in frontend/shots/*.jpg; do echo "TELA $(basename $f) $(base64 -w0 $f)"; done
       - run: npx cap sync android
       - run: ./gradlew assembleDebug --no-daemon
         working-directory: frontend/android
