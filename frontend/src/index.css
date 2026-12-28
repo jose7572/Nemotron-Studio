@@ -4,12 +4,16 @@
 
 @layer base {
   :root {
-    --color-primary: 14 165 233;
-    --color-primary-dark: 2 132 199;
+    --color-primary: 36 154 106;
+    --color-primary-dark: 26 127 86;
   }
 
   * {
     @apply border-dark-700;
+  }
+
+  html {
+    font-size: 17px;
   }
 
   body {
@@ -40,7 +44,7 @@
 
 @layer components {
   .btn {
-    @apply inline-flex items-center justify-center gap-2 px-4 py-2 rounded-lg font-medium transition-all duration-200 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-offset-dark-900 disabled:opacity-50 disabled:cursor-not-allowed;
+    @apply inline-flex items-center justify-center gap-2 min-h-[44px] px-4 py-2 rounded-lg font-medium transition-all duration-200 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-offset-dark-900 disabled:opacity-50 disabled:cursor-not-allowed;
   }
 
   .btn-primary {
@@ -72,7 +76,7 @@
   }
 
   .card {
-    @apply bg-dark-900/50 backdrop-blur-sm border border-dark-700 rounded-xl p-6;
+    @apply bg-dark-900/50 border border-dark-700 rounded-xl p-6;
   }
 
   .card-hover {
@@ -124,7 +128,7 @@
   }
 
   .dropdown {
-    @apply absolute right-0 mt-2 w-48 bg-dark-900 border border-dark-700 rounded-lg shadow-xl py-1 z-50 animate-slide-down;
+    @apply absolute right-0 mt-2 w-48 bg-dark-900 border border-dark-700 rounded-lg py-1 z-50 animate-slide-down;
   }
 
   .dropdown-item {
@@ -132,7 +136,7 @@
   }
 
   .modal-overlay {
-    @apply fixed inset-0 bg-black/50 backdrop-blur-sm z-40 animate-fade-in;
+    @apply fixed inset-0 bg-black/50 z-40 animate-fade-in;
   }
 
   .modal-content {
@@ -140,7 +144,7 @@
   }
 
   .toast {
-    @apply fixed bottom-4 right-4 bg-dark-900 border border-dark-700 rounded-lg p-4 shadow-xl z-50 animate-slide-up flex items-center gap-3 min-w-[300px] max-w-md;
+    @apply fixed bottom-4 right-4 bg-dark-900 border border-dark-700 rounded-lg p-4 z-50 animate-slide-up flex items-center gap-3 min-w-[300px] max-w-md;
   }
 
   .toast-success {
@@ -173,4 +177,15 @@
   .scrollbar-hide::-webkit-scrollbar {
     display: none;
   }
-}
+}html:not(.dark){color-scheme:light}
+html:not(.dark) body,html:not(.dark) .bg-dark-950{background-color:#f4f4f5;color:#19191c}
+html:not(.dark) [class*="bg-dark-900"],html:not(.dark) .card{background-color:#fff}
+html:not(.dark) [class*="bg-dark-800"],html:not(.dark) .bg-dark-700{background-color:#e4e4e7}
+html:not(.dark) [class*="border-dark-"]{border-color:#d4d4d8}
+html:not(.dark) .text-white:not(svg):not([class*="bg-primary"]):not(.btn-primary):not(.btn-danger),
+html:not(.dark) .text-dark-50,html:not(.dark) .text-dark-200,html:not(.dark) .text-dark-300{color:#19191c}
+html:not(.dark) .text-dark-400,html:not(.dark) .text-dark-500,html:not(.dark) .label,html:not(.dark) .sidebar-link:not(.text-red-400),html:not(.dark) .tab:not(.tab-active){color:#52525b}
+html:not(.dark) .sidebar-link-active{color:#166647}
+html:not(.dark) .input{background-color:#fff;color:#19191c;border-color:#a1a1aa}
+html:not(.dark) .btn-ghost{color:#37373d}
+html:not(.dark) .sidebar-link:hover,html:not(.dark) .btn-ghost:hover{background-color:#e4e4e7;color:#19191c}

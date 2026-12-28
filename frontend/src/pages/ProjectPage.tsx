@@ -20,7 +20,11 @@ import {
   Upload,
   Eye,
   EyeOff,
-  Archive,
+  ArrowLeft,
+  Mic,
+  Send,
+  Folder,
+  FolderOpen,
   AlertCircle,
 } from 'lucide-react'
 import {
@@ -39,7 +43,7 @@ setToastSetter((type, message) => {
   // Toasts handled by store or inline
 })
 
-type Tab = 'chat' | 'agents' | 'tasks' | 'files' | 'builds'
+type Tab = 'chat' | 'debate' | 'agents' | 'tasks' | 'files' | 'builds'
 
 const agentStatusColors: Record<string, string> = {
   idle: 'badge-gray',
@@ -87,12 +91,8 @@ export function ProjectPage({ onMount }: { onMount: (id: number) => void }) {
     fetchChatHistory,
     fetchFiles,
     fetchBuilds,
-    createAgent,
-    updateAgent,
     createTask,
     updateTask,
-    delegateTask,
-    executeAgentTask,
     createFile,
     updateFile,
     deleteFile,
@@ -106,8 +106,6 @@ export function ProjectPage({ onMount }: { onMount: (id: number) => void }) {
 
   const { user } = useAuthStore()
 
-  const [newAgentName, setNewAgentName] = useState('')
-  const [newAgentType, setNewAgentType] = useState('programmer')
   const [newTaskTitle, setNewTaskTitle] = useState('')
   const [newTaskDesc, setNewTaskDesc] = useState('')
   const [chatInput, setChatInput] = useState('')
@@ -115,14 +113,6 @@ export function ProjectPage({ onMount }: { onMount: (id: number) => void }) {
   const [newFilePath, setNewFilePath] = useState('')
   const [newFileContent, setNewFileContent] = useState('')
   const [showFileForm, setShowFileForm] = useState(false)
-  const [agentTypes] = useState([
-    { value: 'director', label: 'Diretor', icon: Users },
-    { value: 'designer', label: 'Designer', icon: Users },
-    { value: 'modeler', label: 'Modelador', icon: Users },
-    { value: 'programmer', label: 'Programador', icon: Users },
-    { value: 'organizer', label: 'Organizador', icon: Users },
-  ])
-
   // Initialize once when projectId changes
   useEffect(() => {
     if (projectId && !initializedRef.current) {
@@ -131,14 +121,13 @@ export function ProjectPage({ onMount }: { onMount: (id: number) => void }) {
     }
   }, [projectId, onMount])
 
-  // Tab configs
-  const tabConfigs: Record<Tab, { label: string; icon: React.ComponentType<{ className?: string }> }> = {
-    chat: { label: 'Chat', icon: MessageCircle },
-    agents: { label: 'Agentes', icon: Users },
-    tasks: { label: 'Tarefas', icon: Check },
-    files: { label: 'Arquivos', icon: File },
-    builds: { label: 'Builds', icon: Package },
-  }
+  // Navegação de baixo, ao alcance do polegar
+  const tabConfigs = [
+    { tab: 'chat' as Tab, label: 'Chat', icon: MessageCircle },
+    { tab: 'tasks' as Tab, label: 'Tarefas', icon: Check },
+    { tab: 'files' as Tab, label: 'Arquivos', icon: File },
+    { tab: 'agents' as Tab, label: 'Equipe', icon: Users },
+  ]
 
   const handleChatSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
@@ -181,22 +170,6 @@ export function ProjectPage({ onMount }: { onMount: (id: number) => void }) {
     }
   }
 
-  const handleCreateAgent = async (e: React.FormEvent) => {
-    e.preventDefault()
-    if (!newAgentName.trim()) return
-    try {
-      await createAgent(projectId, {
-        name: newAgentName,
-        agent_type: newAgentType,
-        description: `Agente ${newAgentType}`,
-      })
-      setNewAgentName('')
-      await fetchAgents(projectId)
-    } catch (err: unknown) {
-      toast('error', err instanceof Error ? err.message : 'Erro ao criar agente')
-    }
-  }
-
   const handleCreateTask = async (e: React.FormEvent) => {
     e.preventDefault()
     if (!newTaskTitle.trim()) return
@@ -213,25 +186,7 @@ export function ProjectPage({ onMount }: { onMount: (id: number) => void }) {
     }
   }
 
-  const handleDelegateTask = async (agentId: number, description: string) => {
-    if (!description.trim()) return
-    try {
-      await delegateTask(projectId, agentId, description)
-      await fetchTasks(projectId)
-    } catch (err: unknown) {
-      toast('error', err instanceof Error ? err.message : 'Erro ao delegar tarefa')
-    }
-  }
 
-  const handleExecuteTask = async (agentId: number, taskId: number) => {
-    try {
-      await executeAgentTask(projectId, agentId, taskId)
-      await fetchTasks(projectId)
-      await fetchAgents(projectId)
-    } catch (err: unknown) {
-      toast('error', err instanceof Error ? err.message : 'Erro ao executar tarefa')
-    }
-  }
 
   const handleCreateFile = async (e: React.FormEvent) => {
     e.preventDefault()
@@ -254,7 +209,7 @@ export function ProjectPage({ onMount }: { onMount: (id: number) => void }) {
   }
 
   const handleDeleteFile = async (fileId: number) => {
-    if (!window.confirm('Tem certeza que deseja excluir este arquivo?')) return
+    if (!(await (window as any).__confirm('Excluir este arquivo?', 'Excluir'))) return
     try {
       await deleteFile(projectId, fileId)
       await fetchFiles(projectId)
@@ -306,48 +261,16 @@ export function ProjectPage({ onMount }: { onMount: (id: number) => void }) {
 
   return (
     <div className="h-full flex flex-col">
-      {/* Project Header */}
-      <header className="flex items-center justify-between px-4 py-3 bg-dark-900/50 border-b border-dark-700 z-10 flex-shrink-0">
-        <div className="flex items-center gap-3">
-          <div className="w-10 h-10 rounded-xl bg-primary-500/20 flex items-center justify-center">
-            <MessageCircle className="w-6 h-6 text-primary-400" />
-          </div>
-          <div>
-            <h1 className="font-bold text-white">{currentProject.name}</h1>
-            <p className="text-xs text-dark-500">
-              {currentProject.description || 'Sem descrição'} • {agents.length} agentes
-            </p>
-          </div>
-        </div>
-        <div className="flex items-center gap-2">
-          <Badge variant="secondary">{currentProject.status}</Badge>
-          <button
-            onClick={() => navigate('/')}
-            className="text-dark-400 hover:text-white p-2"
-          >
-            <Archive className="w-4 h-4" />
-          </button>
-        </div>
+      <header className="flex items-center gap-2 px-2 py-2 border-b border-dark-700 flex-shrink-0">
+        <button aria-label="Voltar aos projetos" onClick={() => navigate('/')} className="btn-ghost px-3">
+          <ArrowLeft className="w-5 h-5" />
+        </button>
+        <h1 className="flex-1 min-w-0 truncate font-semibold text-white">{currentProject.name}</h1>
+        <button onClick={() => setActiveTab((activeTab === 'debate' ? 'chat' : 'debate') as Tab)} className={cn('btn-ghost text-sm', activeTab === 'debate' && 'text-primary-400')}>
+          Debate
+        </button>
       </header>
 
-      {/* Tabs */}
-      <div className="flex border-b border-dark-700 flex-shrink-0">
-        {Object.entries(tabConfigs).map(([tab, config]) => (
-          <button
-            key={tab}
-            onClick={() => setActiveTab(tab as Tab)}
-            className={cn(
-              'tab px-4 py-3 text-sm flex items-center gap-2',
-              activeTab === tab ? 'tab-active' : ''
-            )}
-          >
-            <config.icon className="w-4 h-4" />
-            <span>{config.label}</span>
-          </button>
-        ))}
-      </div>
-
-      {/* Tab Content */}
       <div className="flex-1 overflow-auto p-4">
         {activeTab === 'chat' && (
           <ChatTab
@@ -362,21 +285,9 @@ export function ProjectPage({ onMount }: { onMount: (id: number) => void }) {
             fetchChatHistory={fetchChatHistory}
           />
         )}
+        {activeTab === 'debate' && <DebateTab projectId={projectId} />}
         {activeTab === 'agents' && (
-          <AgentsTab
-            projectId={projectId}
-            agents={agents}
-            isLoading={isLoadingAgents}
-            newAgentName={newAgentName}
-            setNewAgentName={setNewAgentName}
-            newAgentType={newAgentType}
-            setNewAgentType={setNewAgentType}
-            agentTypes={agentTypes}
-            handleCreateAgent={handleCreateAgent}
-            createAgent={createAgent}
-            fetchAgents={fetchAgents}
-            updateAgent={updateAgent}
-          />
+          <AgentsTab projectId={projectId} agents={agents} />
         )}
         {activeTab === 'tasks' && (
           <TasksTab
@@ -392,8 +303,6 @@ export function ProjectPage({ onMount }: { onMount: (id: number) => void }) {
             createTask={createTask}
             updateTask={updateTask}
             fetchTasks={fetchTasks}
-            handleDelegateTask={handleDelegateTask}
-            handleExecuteTask={handleExecuteTask}
           />
         )}
         {activeTab === 'files' && (
@@ -428,6 +337,20 @@ export function ProjectPage({ onMount }: { onMount: (id: number) => void }) {
           />
         )}
       </div>
+
+      <nav className="flex border-t border-dark-700 bg-dark-900 flex-shrink-0">
+        {tabConfigs.map(({ tab, label, icon: Icon }) => (
+          <button
+            key={tab}
+            onClick={() => setActiveTab(tab)}
+            aria-current={activeTab === tab ? 'page' : undefined}
+            className={cn('flex-1 flex flex-col items-center gap-1 py-2 text-xs', activeTab === tab ? 'text-primary-400 font-semibold' : 'text-dark-400')}
+          >
+            <Icon className="w-6 h-6" />
+            <span>{label}</span>
+          </button>
+        ))}
+      </nav>
     </div>
   )
 }
@@ -457,7 +380,21 @@ function ChatTab({
 
   return (
     <div className="h-full flex flex-col">
-      <div className="flex-1 overflow-y-auto p-4 space-y-4">
+      <div className="flex-1 overflow-y-auto space-y-4 pb-4">
+        {chatMessages.length === 0 && !isStreaming && (
+          <div className="text-center py-10 space-y-3">
+            {agents.length > 1 ? (
+              <p className="text-dark-400">Diga ao Diretor o que você quer que a equipe faça.</p>
+            ) : (
+              <>
+                <p className="text-dark-400">Primeiro monte a equipe que vai fazer o trabalho.</p>
+                <button onClick={() => (window as any).__quickTeam(projectId)} className="btn-primary w-full">Usar equipe pronta</button>
+                <p className="text-sm text-dark-500">1 programador, 1 designer, 1 modelador e 1 testador</p>
+                <button onClick={() => useProjectStore.getState().setActiveTab('agents' as any)} className="btn-ghost w-full">Escolher a equipe</button>
+              </>
+            )}
+          </div>
+        )}
         {chatMessages.map((msg: any) => (
           <div
             key={msg.id}
@@ -466,13 +403,8 @@ function ChatTab({
               msg.role === 'user' ? 'ml-auto flex-col-reverse' : 'mr-auto'
             )}
           >
-            {msg.role === 'assistant' && (
-              <div className="w-8 h-8 rounded-full bg-primary-500/20 flex items-center justify-center flex-shrink-0">
-                <Users className="w-4 h-4 text-primary-400" />
-              </div>
-            )}
             <div className={cn(
-              'rounded-xl px-4 py-2 text-sm leading-relaxed shadow',
+              'rounded-xl px-4 py-2 text-sm leading-relaxed',
               msg.role === 'user'
                 ? 'bg-primary-600 text-white rounded-tr-none'
                 : 'bg-dark-800 text-dark-200 border border-dark-700 rounded-tl-none'
@@ -484,13 +416,28 @@ function ChatTab({
                   <span>{new Date(msg.created_at).toLocaleTimeString('pt-BR')}</span>
                 </div>
               )}
-              <div className="markdown-content whitespace-pre-wrap">{msg.content}</div>
+              <div className="markdown-content whitespace-pre-wrap break-words [overflow-wrap:anywhere]">{msg.content}</div>
+              {msg.image && <div ref={(el) => el && (window as any).__showImage(el, msg.image)} />}
+              {msg.file && (
+                <button onClick={() => (window as any).__download(msg.file)} className="btn-primary mt-2">
+                  <Download className="w-4 h-4" /> {msg.label || 'Baixar relatório'}
+                </button>
+              )}
+              {msg.activity && (
+                <button onClick={() => (window as any).__activity(projectId, msg.activity)} className="btn-ghost text-sm mt-2">Ver atividade</button>
+              )}
+              {msg.retry && (
+                <button onClick={() => (window as any).__retry(projectId, msg.retry)} className="btn-secondary mt-2">Tentar de novo</button>
+              )}
+              {msg.error && msg.role === 'assistant' && (
+                <button
+                  onClick={() => setChatInput([...chatMessages].filter((m: any) => m.role === 'user' && m.id < msg.id).sort((a: any, b: any) => b.id - a.id)[0]?.content || '')}
+                  className="btn-secondary mt-2"
+                >
+                  Escrever o pedido de novo
+                </button>
+              )}
             </div>
-            {msg.role === 'user' && (
-              <div className="w-8 h-8 rounded-full bg-dark-700 flex items-center justify-center flex-shrink-0">
-                <Eye className="w-4 h-4 text-dark-300" />
-              </div>
-            )}
           </div>
         ))}
         {isStreaming && (
@@ -506,26 +453,90 @@ function ChatTab({
         <div ref={messagesEndRef} />
       </div>
 
-      <div className="p-4 border-t border-dark-700 bg-dark-900/50">
+      <div className="pt-3 border-t border-dark-700">
         <form onSubmit={handleChatSubmit} className="flex gap-2">
           <input
             type="text"
             className="input flex-1"
-            placeholder="Digite sua mensagem para o Diretor..."
+            placeholder="Peça ao Diretor..."
+            style={{ minWidth: 0 }}
             value={chatInput}
             onChange={(e) => setChatInput(e.target.value)}
             disabled={isStreaming}
           />
           <button
+            type="button"
+            aria-label="Gravar áudio"
+            className="btn-ghost px-3"
+            onClick={async () => {
+              const cap = (window as any).Capacitor
+              try {
+                if (!cap?.isNativePlatform?.()) throw new Error('disponível só no app Android')
+                const r = await cap.nativePromise('AgentService', 'listen', {})
+                if (r.text) setChatInput((chatInput ? chatInput + ' ' : '') + r.text)
+              } catch (e: any) {
+                window.alert('Microfone: ' + e.message)
+              }
+            }}
+          >
+            <Mic className="w-5 h-5" />
+          </button>
+          <button
             type="submit"
             disabled={!chatInput.trim() || isStreaming}
+            aria-label="Enviar mensagem"
             className="btn-primary px-4 disabled:opacity-60"
           >
-            <MessageCircle className="w-4 h-4" />
+            <Send className="w-5 h-5" />
           </button>
         </form>
       </div>
     </div>
+  )
+}
+
+function DebateTab({ projectId }: { projectId: number }) {
+  const [, setTick] = useState(0)
+  useEffect(() => {
+    const t = setInterval(() => setTick((n) => n + 1), 2000)
+    return () => clearInterval(t)
+  }, [])
+  const messages: any[] = (window as any).__debate(projectId)
+  return (
+    <div className="space-y-3">
+      <div className="flex items-center justify-between gap-2">
+        <p className="text-xs text-dark-500">Conversa entre os agentes. Somente leitura.</p>
+        <button onClick={() => (window as any).__office(projectId)} className="btn-primary">3D</button>
+      </div>
+      {messages.length === 0 && <p className="text-dark-500 text-sm">Ninguém falou nada ainda.</p>}
+      {messages.map((m) => (
+        <div key={m.id} className="rounded-xl px-4 py-2 text-sm bg-dark-800 border border-dark-700 text-dark-200">
+          <p className="text-xs text-dark-400 mb-1">{m.name} • {m.role}</p>
+          <p className="whitespace-pre-wrap">{m.content}</p>
+        </div>
+      ))}
+    </div>
+  )
+}
+
+function LoopSwitch({ projectId }: { projectId: number }) {
+  const [, setTick] = useState(0)
+  const mode = (window as any).__mode(projectId)
+  if (!mode.auto) return null
+  return (
+    <label className="card flex items-center justify-between gap-3">
+      <span>
+        <span className="block text-sm font-medium text-white">Trabalhar até ficar pronto</span>
+        <span className="block text-xs text-dark-500">Revisa e corrige em rodadas (máximo 40)</span>
+      </span>
+      <input
+        type="checkbox"
+        role="switch"
+        className="w-6 h-6"
+        checked={mode.loop}
+        onChange={(e) => { (window as any).__setLoop(projectId, e.target.checked); setTick((n) => n + 1) }}
+      />
+    </label>
   )
 }
 
@@ -554,19 +565,19 @@ function TasksTab({
   createTask,
   updateTask,
   fetchTasks,
-  handleDelegateTask,
-  handleExecuteTask,
 }: any) {
+  const [adding, setAdding] = useState(false)
   return (
     <div className="space-y-6">
-      <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4">
-        <div>
-          <h2 className="text-xl font-bold text-white">Tarefas</h2>
-          <p className="text-dark-500">Delegue e acompanhe o progresso</p>
-        </div>
+      <div className="flex items-center justify-between gap-2">
+        <h2 className="text-xl font-bold text-white">Tarefas</h2>
+        <button onClick={() => (window as any).__activity(projectId)} className="btn-ghost ml-auto">Atividade</button>
+        <button onClick={() => setAdding(!adding)} className="btn-secondary">{adding ? 'Fechar' : 'Nova tarefa'}</button>
       </div>
 
-      <Card className="animate-fade-in">
+      <LoopSwitch projectId={projectId} />
+
+      {adding && <Card>
         <CardHeader>
           <CardTitle>Nova Tarefa</CardTitle>
         </CardHeader>
@@ -597,14 +608,14 @@ function TasksTab({
             </button>
           </form>
         </CardContent>
-      </Card>
+      </Card>}
 
       <div className="space-y-3">
         {tasks.length === 0 ? (
           <div className="text-center py-8 text-dark-500">
             <Check className="w-12 h-12 mx-auto mb-3 text-dark-600" />
-            <p>Nenhuma tarefa criada ainda</p>
-            <p className="text-xs text-dark-600 mt-2">Crie uma tarefa ou delegue para um agente</p>
+            <p>Nenhuma tarefa. Peça algo ao Diretor no Chat.</p>
+            <button onClick={() => useProjectStore.getState().setActiveTab('chat' as any)} className="btn-primary mt-3">Ir para o Chat</button>
           </div>
         ) : (
           tasks.map((task: any) => (
@@ -616,56 +627,31 @@ function TasksTab({
                 <div className="flex items-center gap-2 mb-1">
                   <h4 className="text-sm font-medium text-white truncate">{task.title}</h4>
                   <Badge variant={(taskStatusColors[task.status as keyof typeof taskStatusColors] || 'default') as any} className="text-[10px]">
-                    {task.status}
+                    {({ pending: 'Esperando', in_progress: 'Trabalhando', failed: 'Falhou', completed: 'Pronta' } as any)[task.status] || task.status}
                   </Badge>
                 </div>
                 <p className="text-xs text-dark-500 line-clamp-2">{task.description || 'Sem descrição'}</p>
                 {task.agent_id && (
                   <p className="text-xs text-dark-400 mt-1">
-                    Agente: {agents.find((a: any) => a.id === task.agent_id)?.name || 'Não atribuído'}
+                    Agentes: {(task.agent_ids || [task.agent_id]).map((i: number) => agents.find((a: any) => a.id === i)?.name).join(', ')}
                   </p>
                 )}
               </div>
               <div className="flex items-center gap-2">
-                {task.status === 'pending' && (
+                {task.status !== 'in_progress' && (
+                  <button onClick={() => (window as any).__delegate(projectId, task)} className="btn-primary text-sm">
+                    {task.status === 'failed' ? 'Tentar de novo' : 'Iniciar'}
+                  </button>
+                )}
+                {(task.status === 'pending' || task.status === 'failed') && (
                   <button
-                    onClick={() => {
-                      const agent = agents.find((a: any) => a.agent_type === 'director')
-                      if (agent) {
-                        handleDelegateTask(agent.id, task.title || '')
-                      }
-                    }}
-                    className="btn-primary px-3 py-1.5 text-xs"
+                    aria-label="Apagar tarefa"
+                    onClick={() => (window as any).__del('tasks', task.id, projectId)}
+                    className="text-dark-400 hover:text-red-400 p-1.5"
                   >
-                    Delegar
+                    <Trash2 className="w-4 h-4" />
                   </button>
                 )}
-                {task.status === 'in_progress' && (
-                  <button className="text-dark-400 hover:text-primary-400 p-1.5">
-                    <Play className="w-4 h-4 animate-spin" />
-                  </button>
-                )}
-                {task.status === 'completed' && (
-                  <button className="text-green-400 p-1.5">
-                    <Check className="w-4 h-4" />
-                  </button>
-                )}
-                {task.status === 'failed' && (
-                  <button className="text-red-400 p-1.5">
-                    <AlertCircle className="w-4 h-4" />
-                  </button>
-                )}
-                <button
-                  onClick={() => {
-                    const agent = agents.find((a: any) => a.agent_type === 'director')
-                    if (agent && task.id) {
-                      handleExecuteTask(agent.id, task.id)
-                    }
-                  }}
-                  className="text-dark-400 hover:text-blue-400 p-1.5"
-                >
-                  <Play className="w-4 h-4" />
-                </button>
               </div>
             </div>
           ))
@@ -673,6 +659,54 @@ function TasksTab({
       </div>
     </div>
   )
+}
+
+type Node = { name: string; path: string; file?: any; children: Map<string, Node> }
+
+// Pastas fechadas por padrão; pacotes BP e RP aparecem identificados
+function FileTree({ files, onDelete }: { files: any[]; onDelete: (id: number) => void }) {
+  const [open, setOpen] = useState<Record<string, boolean>>({})
+  const root: Node = { name: '', path: '', children: new Map() }
+  for (const file of files) {
+    let node = root
+    for (const part of String(file.path || file.name).split('/').filter(Boolean)) {
+      if (!node.children.has(part)) node.children.set(part, { name: part, path: node.path + '/' + part, children: new Map() })
+      node = node.children.get(part)!
+    }
+    node.file = file
+  }
+  const rows = (node: Node, depth: number): JSX.Element[] =>
+    Array.from(node.children.values())
+      .sort((a, b) => Number(!a.children.size) - Number(!b.children.size) || a.name.localeCompare(b.name))
+      .flatMap((item) => {
+        const folder = item.children.size > 0
+        const kind = item.children.get('manifest.json')?.file?.kind
+        const label = kind ? `${kind} · ${item.name}` : item.name
+        const row = (
+          <div key={item.path} className="flex items-center gap-2 p-2 rounded-lg hover:bg-dark-800" style={{ paddingLeft: 8 + depth * 16 }}>
+            <button
+              type="button"
+              className="flex-1 min-w-0 text-left text-sm text-dark-200 truncate"
+              onClick={() => folder && setOpen((o) => ({ ...o, [item.path]: !o[item.path] }))}
+            >
+              {folder ? (open[item.path] ? <FolderOpen className="inline w-5 h-5 mr-2" /> : <Folder className="inline w-5 h-5 mr-2" />) : <File className="inline w-5 h-5 mr-2" />}
+              {label}
+            </button>
+            {item.file && (
+              <>
+                <button aria-label="Baixar arquivo" onClick={() => (window as any).__download(item.file.id)} className="text-dark-500 hover:text-white p-2">
+                  <Download className="w-4 h-4" />
+                </button>
+                <button aria-label="Excluir arquivo" onClick={() => onDelete(item.file.id)} className="text-dark-500 hover:text-red-400 p-1">
+                  <Trash2 className="w-4 h-4" />
+                </button>
+              </>
+            )}
+          </div>
+        )
+        return folder && open[item.path] ? [row, ...rows(item, depth + 1)] : [row]
+      })
+  return <div>{rows(root, 0)}</div>
 }
 
 function FilesTab({
@@ -696,14 +730,14 @@ function FilesTab({
 }: any) {
   return (
     <div className="space-y-6">
-      <div className="flex items-center justify-between">
-        <h2 className="text-xl font-bold text-white">Arquivos</h2>
-        <button
-          onClick={() => setShowFileForm(true)}
-          className="btn-primary flex items-center gap-2"
-        >
-          <Plus className="w-4 h-4" /> Novo Arquivo
-        </button>
+      <h2 className="text-xl font-bold text-white">Arquivos</h2>
+      <button onClick={() => (window as any).__upload(projectId)} className="btn-primary w-full">
+        <Upload className="w-5 h-5" /> Enviar arquivos
+      </button>
+      <div className="flex gap-2">
+        <button onClick={() => (window as any).__downloadAll(projectId)} className="btn-secondary flex-1 text-sm">Baixar tudo</button>
+        <button onClick={() => (window as any).__undo(projectId)} className="btn-secondary flex-1 text-sm">Desfazer</button>
+        <button onClick={() => setShowFileForm(true)} className="btn-secondary flex-1 text-sm">Criar</button>
       </div>
 
       {showFileForm && (
@@ -764,42 +798,10 @@ function FilesTab({
         {files.length === 0 ? (
           <div className="text-center py-8 text-dark-500">
             <File className="w-12 h-12 mx-auto mb-3 text-dark-600" />
-            <p>Nenhum arquivo ainda</p>
+            <p>Nenhum arquivo. Envie os seus ou peça à equipe para criar.</p>
           </div>
         ) : (
-          files.map((file: any) => (
-            <div
-              key={file.id}
-              className="flex items-center justify-between p-2 rounded-lg hover:bg-dark-800 cursor-pointer"
-            >
-              <div className="flex items-center gap-3">
-                {file.is_directory ? (
-                  <div className="w-6 h-6 text-dark-400">
-                    <svg className="w-full h-full" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M3 7v10a2 2 0 002 2h14a2 2 0 002-2V9a2 2 0 00-2-2h-6l-2-2H5a2 2 0 00-2 2z" />
-                    </svg>
-                  </div>
-                ) : (
-                  <div className="w-6 h-6 text-dark-400">
-                    <File className="w-full h-full" />
-                  </div>
-                )}
-                <span className={cn('text-sm', file.is_directory ? 'text-dark-300' : 'text-dark-200')}>
-                  {file.name}
-                </span>
-                <span className="text-xs text-dark-600">{file.mime_type}</span>
-                <Badge variant="secondary" className="text-[10px] ml-2">
-                  {file.is_directory ? 'Pasta' : 'Arquivo'}
-                </Badge>
-              </div>
-              <button
-                onClick={() => handleDeleteFile(file.id)}
-                className="text-dark-500 hover:text-red-400 p-1"
-              >
-                <Trash2 className="w-4 h-4" />
-              </button>
-            </div>
-          ))
+          <FileTree files={files} onDelete={handleDeleteFile} />
         )}
       </div>
     </div>
@@ -907,125 +909,37 @@ function BuildsTab({
   )
 }
 
-function AgentsTab({
-  projectId,
-  agents,
-  isLoading,
-  newAgentName,
-  setNewAgentName,
-  newAgentType,
-  setNewAgentType,
-  agentTypes,
-  handleCreateAgent,
-  createAgent,
-  fetchAgents,
-  updateAgent,
-}: any) {
+function AgentsTab({ projectId, agents }: any) {
   return (
     <div className="space-y-6">
-      <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4">
-        <div>
-          <h2 className="text-xl font-bold text-white">Agentes</h2>
-          <p className="text-dark-500">Gerencie os 7 agentes do projeto</p>
-        </div>
-        <button
-          onClick={() => {}}
-          className="btn-primary flex items-center gap-2"
-        >
-          <Plus className="w-4 h-4" /> Novo Agente
-        </button>
+      <div>
+        <h2 className="text-xl font-bold text-white">Agentes</h2>
+        <p className="text-dark-500">Monte a equipe do projeto</p>
       </div>
 
-      <Card className="animate-fade-in">
-        <CardHeader>
-          <CardTitle>Criar Agente</CardTitle>
-        </CardHeader>
-        <CardContent className="grid grid-cols-1 md:grid-cols-3 gap-4 items-end">
-          <div className="space-y-2">
-            <label className="label">Nome</label>
-            <input
-              type="text"
-              className="input"
-              placeholder="Nome do agente"
-              value={newAgentName}
-              onChange={(e) => setNewAgentName(e.target.value)}
-            />
-          </div>
-          <div className="space-y-2">
-            <label className="label">Tipo</label>
-            <select
-              className="input"
-              value={newAgentType}
-              onChange={(e) => setNewAgentType(e.target.value)}
-            >
-              {agentTypes.map((t: any) => (
-                <option key={t.value} value={t.value}>
-                  {t.label}
-                </option>
-              ))}
-            </select>
-          </div>
-          <button
-            onClick={handleCreateAgent}
-            className="btn-primary py-3 w-full"
-          >
-            Criar Agente
-          </button>
-        </CardContent>
-      </Card>
+      <div
+        key={agents.map((a: any) => a.id + a.name).join()}
+        ref={(el) => el && (window as any).__team(el, projectId)}
+      />
 
-      <div className="space-y-3">
-        {agents.length === 0 ? (
-          <div className="text-center py-8 text-dark-500">
-            <Users className="w-12 h-12 mx-auto mb-3 text-dark-600" />
-            <p>Nenhum agente criado ainda</p>
-          </div>
-        ) : (
-          agents.map((agent: any) => (
-            <div
-              key={agent.id}
-              className={cn(
-                'flex items-center justify-between p-3 rounded-lg border bg-dark-800/50',
-                agent.status === 'working' ? 'border-primary-500/30' : 'border-dark-700'
-              )}
-            >
-              <div className="flex items-center gap-3">
-                <div className="w-10 h-10 rounded-lg bg-dark-700 flex items-center justify-center">
-                  <AgentIcon type={agent.agent_type} className="w-5 h-5" />
-                </div>
-                <div>
-                  <p className="text-sm font-medium text-white">{agent.name}</p>
-                  <p className="text-xs text-dark-500 capitalize">{agent.agent_type}</p>
-                </div>
-              </div>
-              <div className="flex items-center gap-2">
-                <Badge variant={(agentStatusColors[agent.status] || 'default') as any} className="text-xs">
-                  {agent.status}
-                </Badge>
-                {agent.status === 'working' && (
-                  <button
-                    className="text-dark-400 hover:text-primary-400 p-1.5"
-                  >
-                    <Play className="w-4 h-4" />
-                  </button>
-                )}
-                {agent.current_task_id && (
-                  <button
-                    className="text-dark-400 hover:text-blue-400 p-1.5"
-                  >
-                    <Check className="w-4 h-4" />
-                  </button>
-                )}
-                <button
-                  className="text-dark-400 hover:text-red-400 p-1.5"
-                  onClick={() => {}}
-                >
-                  <Edit className="w-4 h-4" />
-                </button>
-              </div>
+      <div className="space-y-2">
+        {agents.map((agent: any) => (
+          <div key={agent.id} className="flex items-center justify-between p-3 rounded-lg border bg-dark-800/50 border-dark-700">
+            <div>
+              <p className="text-sm font-medium text-white">{agent.name}</p>
+              <p className="text-xs text-dark-500">{agent.agent_type}</p>
             </div>
-          ))
-        )}
+            {agent.agent_type !== 'director' && (
+              <button
+                aria-label="Apagar agente"
+                onClick={() => (window as any).__del('agents', agent.id, projectId)}
+                className="text-dark-400 hover:text-red-400 p-1.5"
+              >
+                <Trash2 className="w-4 h-4" />
+              </button>
+            )}
+          </div>
+        ))}
       </div>
     </div>
   )

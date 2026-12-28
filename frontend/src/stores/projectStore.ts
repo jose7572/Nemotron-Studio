@@ -15,7 +15,7 @@ interface ProjectState {
 
   // UI State
   sidebarOpen: boolean
-  activeTab: 'chat' | 'agents' | 'tasks' | 'files' | 'builds' | 'settings'
+  activeTab: 'chat' | 'debate' | 'agents' | 'tasks' | 'files' | 'builds' | 'settings'
   selectedAgent: Agent | null
   selectedTask: Task | null
   selectedFile: ProjectFile | null
@@ -351,3 +351,5 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
       ),
     })),
 }))
+// usado pelos agentes para atualizar a tela
+;(window as any).__store = useProjectStore
