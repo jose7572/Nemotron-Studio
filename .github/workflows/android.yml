@@ -5,7 +5,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   apk:
@@ -49,3 +49,14 @@ jobs:
         with:
           name: nemotron-studio-apk
           path: frontend/android/app/build/outputs/apk/debug/app-debug.apk
+      # anexa o APK à release da versão em VERSION, só enquanto ela ainda não tiver arquivo
+      - name: Anexar APK à release
+        if: github.ref == 'refs/heads/mudancas-do-chat'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="v$(cat ../VERSION)"
+          count=$(gh release view "$tag" --json assets --jq '.assets | length') || { echo "Sem release $tag"; exit 0; }
+          [ "$count" = "0" ] || exit 0
+          cp android/app/build/outputs/apk/debug/app-debug.apk "nemotron-studio-$tag.apk"
+          gh release upload "$tag" "nemotron-studio-$tag.apk"
