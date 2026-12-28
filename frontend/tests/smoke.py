@@ -198,7 +198,7 @@ with sync_playwright() as p:
     page.get_by_role('button', name='Arquivos', exact=True).click()
     page.get_by_role('button', name='Desfazer', exact=True).click()
     page.get_by_role('dialog').get_by_role('button', name='Desfazer').click()
-    page.wait_for_function("!JSON.parse(localStorage['nemotron-local-db']).undo[1]")
+    page.wait_for_function("JSON.parse(localStorage['nemotron-local-db']).messages.some(m => m.content.includes('desfeitas'))")
     assert mcfunction() == 'say ANTIGO', mcfunction()
     assert any('Verificação automática' in m['content'] for m in db()['messages'])
     step('desfazer e verificação do addon')
