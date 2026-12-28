@@ -47,6 +47,7 @@
       if ((res.status === 429 || res.status >= 500) && attempt < (res.status === 503 ? 8 : 5)) {
         var delay = Math.min(15000 * attempt, 60000), job = messages[0].job;
         if (res.status === 503 && attempt === 3) messages = withoutImages(messages);
+        if (job && job.log) job.log('NVIDIA respondeu erro ' + res.status + '. Nova tentativa em ' + delay / 1000 + ' s.');
         if (job && job.notify) job.notify('NVIDIA instável, tentando de novo em ' + delay / 1000 + ' s (' + attempt + ')');
         await sleep(delay); continue;
       }
@@ -91,9 +92,13 @@
     return a + b;
   }
   async function askFull(messages, maxTokens, effort) {
+    var job = messages[0].job, note = function (t) { if (job && job.log) job.log(t); };
+    note('Pedido enviado à NVIDIA. Aguardando a resposta...');
     var part = {}, text = await ask(messages, null, maxTokens, effort, part);
+    note('Resposta recebida (' + text.length + ' caracteres).');
     for (var i = 1; i < MAX_PARTS && (part.cut || unfinished(text)); i++) {
       var more;
+      note('A resposta veio cortada. Pedindo a continuação...');
       try {
         more = await ask(messages.concat([{ role: 'assistant', content: text }, { role: 'user', content: 'Sua resposta foi cortada. Continue exatamente do caractere onde parou, sem repetir nada, sem comentários e sem ```. Feche as tags abertas.' }]), null, maxTokens, 'none', part);
       } catch (e) { break; } // fica com o que já veio
@@ -746,11 +751,14 @@
       if (after !== null) await putFile(pid, path, new Blob([after]), 'text/plain');
       var diff = lineDiff(before, after || ''), action = m[6] ? 'apagado' : old ? 'alterado' : 'criado';
       changes.push({ path: path, action: action, by: agent.name, added: diff.added, removed: diff.removed });
+      var clip = function (lines) { return lines.slice(0, 80).map(function (l) { return String(l).slice(0, 200); }); };
+      if (changes.log) changes.log(path + ' (' + action + ')', { added: clip(diff.added), removed: clip(diff.removed) });
       done.push(path + ' (' + action + ', +' + diff.added.length + ' −' + diff.removed.length + ')');
       refresh(pid);
     }
     var rest = out.replace(TAGS, '').replace(TEXTURE, '').replace(/<mostrar [^>]*>/g, '').replace(/<(arquivo|editar|textura) [\s\S]*$/, function () { errors.push('resposta cortada: um arquivo ficou incompleto e não foi salvo'); return ''; })
       .replace(/```[\s\S]*?(```|$)/g, '').replace(/^\s*SOM:.*$/gim, '').replace(/\n{3,}/g, '\n\n').trim();
+    if (changes.log) errors.forEach(function (e) { changes.log('Problema: ' + e); });
     return { text: rest.slice(0, 900) + (done.length ? '\n\n📝 ' + done.join('\n📝 ') : '') + (errors.length ? '\n\n⚠️ ' + errors.join('\n⚠️ ') : '') };
   }
 
@@ -958,13 +966,77 @@
     if (t) { Object.assign(t, fields); save(d); refresh(t.project_id); }
   }
 
+  // Atividade: o que o programador e o modelador fizeram, passo a passo
+  var WATCHED = /programmer|modeler/;
+  function startActivity(pid, agent, title) {
+    var d = db(), id = ++d.seq;
+    d.activity = (d.activity || []).concat({ id: id, project_id: pid, agent: agent.name, title: title, status: 'trabalhando', events: [] }).slice(-15);
+    save(d);
+    var log = function (text, extra) {
+      var cur = db(), item = (cur.activity || []).find(function (x) { return x.id === id; });
+      if (!item) return;
+      item.events.push(Object.assign({ time: new Date().toLocaleTimeString('pt-BR'), text: text }, extra));
+      item.events = item.events.slice(-60);
+      save(cur);
+    };
+    log.id = id;
+    log.end = function (status) {
+      var cur = db(), item = (cur.activity || []).find(function (x) { return x.id === id; });
+      if (item && item.status === 'trabalhando') { item.status = status; save(cur); }
+    };
+    return log;
+  }
+  setTimeout(function () { // o app foi fechado no meio
+    var d = db(), stale = (d.activity || []).filter(function (x) { return x.status === 'trabalhando' && !Object.keys(queued).length; });
+    if (stale.length) { stale.forEach(function (x) { x.status = 'interrompida'; }); save(d); }
+  }, 0);
+
+  window.__activity = function (pid, id) {
+    var wrap = el('div', { style: 'position:fixed;inset:0;z-index:110;display:flex;flex-direction:column;background:' + (document.documentElement.classList.contains('dark') ? '#0f0f11' : '#fff') });
+    var head = el('div', { class: 'border-b border-dark-700', style: 'display:flex;gap:8px;align-items:center;padding:8px' });
+    var body = el('div', { class: 'text-dark-200', style: 'flex:1;overflow:auto;padding:12px;font-size:14px' });
+    var shown = '';
+    var draw = function () {
+      var all = (db().activity || []).filter(function (x) { return x.project_id === pid; });
+      var item = all.find(function (x) { return x.id === id; });
+      var now = JSON.stringify(item || all.map(function (x) { return [x.id, x.status]; }));
+      if (now === shown) return;
+      var follow = !shown || body.scrollHeight - body.scrollTop - body.clientHeight < 40;
+      shown = now;
+      head.textContent = ''; body.textContent = '';
+      var button = function (label, fn) { return el('button', { type: 'button', class: 'btn-ghost text-sm', onclick: fn }, [label]); };
+      if (item) head.append(button('Voltar', function () { id = null; shown = ''; draw(); }));
+      head.append(el('strong', { class: 'text-white', style: 'flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap' }, [item ? item.agent + ' · ' + item.status : 'Atividade']),
+        button('Fechar', function () { clearInterval(clock); wrap.remove(); }));
+      if (!item) {
+        if (!all.length) body.append(el('p', { class: 'text-dark-400' }, ['Nada ainda. A atividade aparece quando um programador ou modelador começar uma tarefa.']));
+        all.slice().reverse().forEach(function (x) {
+          body.append(el('button', { type: 'button', class: 'btn-secondary w-full', style: 'margin-bottom:8px;text-align:left;display:block', onclick: function () { id = x.id; shown = ''; draw(); } }, [x.agent + ': ' + x.title + ' (' + x.status + ')']));
+        });
+        return;
+      }
+      body.append(el('p', { class: 'text-white', style: 'font-weight:600;margin-bottom:8px' }, [item.title]));
+      item.events.forEach(function (e) {
+        body.append(el('p', { style: 'margin-top:8px;white-space:pre-wrap;overflow-wrap:anywhere' }, [el('span', { class: 'text-dark-500' }, [e.time + '  ']), e.text]));
+        if (!e.added) return;
+        var code = el('pre', { style: 'margin-top:4px;padding:8px;border-radius:8px;overflow-x:auto;font-size:12px;background:#19191c;color:#e4e4e7' });
+        e.removed.forEach(function (l) { code.append(el('div', { style: 'color:#fca5a5;background:#450a0a66' }, ['- ' + l])); });
+        e.added.forEach(function (l) { code.append(el('div', { style: 'color:#86efac;background:#052e1666' }, ['+ ' + l])); });
+        body.append(code);
+      });
+      if (follow) body.scrollTop = body.scrollHeight;
+    };
+    var clock = setInterval(draw, 700);
+    wrap.append(head, body); document.body.append(wrap); draw();
+  };
+
   async function runTask(pid, taskId) {
     var d = db(), task = d.tasks.find(function (t) { return t.id === taskId; });
     if (!task || task.status !== 'in_progress') return; // apagada ou cancelada enquanto esperava na fila
     var batch = (d.batches || {})[task.batch], ids = task.agent_ids || [];
     var outputs = [];
     setTask(taskId, { status: 'in_progress' });
-    var wait, job = { cancelled: false };
+    var wait, job = { cancelled: false }, activity = null;
     var stopped = new Promise(function (_, no) { job.stop = no; });
     stopped.catch(function () {});
     jobs[taskId] = job;
@@ -979,22 +1051,32 @@
         wait = pill(a.name + ' trabalhando em "' + task.title + '"...');
         working[a.id] = task.title;
         job.notify = (function (node) { return function (text) { node.textContent = text; }; })(wait.firstChild);
-        controls(wait, [['Cancelar tarefa', function () { window.__stop(pid, taskId); }], ['Parar tudo', function () { window.__stop(pid); }]]);
+        activity = WATCHED.test(a.agent_type) ? startActivity(pid, a, task.title) : null;
+        job.log = activity;
+        var buttons = [['Cancelar tarefa', function () { window.__stop(pid, taskId); }], ['Parar tudo', function () { window.__stop(pid); }]];
+        if (activity) buttons.unshift(['Ver atividade', (function (log) { return function () { window.__activity(pid, log); }; })(activity.id)]);
+        controls(wait, buttons);
         var draws = a.agent_type === 'designer' ? ' Você desenha TODA imagem pixel por pixel, inclusive ícones, texturas, logos e ilustrações; não existe gerador de imagens. Um bloco por imagem, assim:\n<textura caminho="pasta/textures/items/nome.png">\n.=transparente\na=#aee6ff\nb=#3a7bd5\n......aa........\n(uma linha por linha de pixels, todas com a mesma largura)\n</textura>\nUse 16x16 para itens e blocos e até 64x64 para artes maiores, no caminho exato que os arquivos do projeto esperam.' :
           a.agent_type === 'modeler' ? ' Você modela por código, em arquivos JSON que podem ser editados depois: geometria do Minecraft Bedrock ("minecraft:geometry" com bones e cubes de origin e size) ou modelo Java ("elements" com from e to). Para outros projetos use o formato Bedrock. Para mudar um modelo existente, edite o arquivo. O app mostra um print do modelo no chat.' :
           a.agent_type === 'sound' ? ' Você cria efeitos sonoros sintetizados. Para cada som escreva uma única linha: SOM: {"nome":"pulo","notas":[{"f":300,"f2":700,"d":0.15,"onda":"square","v":0.4}]}' : '';
         if (SHOWS.test(a.agent_type)) draws += ' Para mostrar no chat um print de uma imagem ou modelo do projeto, escreva <mostrar caminho="x"/>.';
         draws += FILE_HINT + SEARCH_HINT;
         var head = Object.defineProperty({ role: 'system', content: system(project, a) + draws }, 'job', { value: job });
-        var out = await Promise.race([stopped, askSearching(pid, a, [head,
-          await withFiles(pid, (batch ? 'Pedido do usuário: ' + batch.request + '\n\n' : '') + 'Sua tarefa: ' + task.title + '\n' + (task.description || '') +
-            (before.length ? '\n\nTrabalho já feito pela equipe (use como base, sem repetir):\n' + before.join('\n\n').slice(-20000) : ''), 40000, !/designer|modeler|animator|tester|supervisor/.test(a.agent_type))])]);
+        var input = await withFiles(pid, (batch ? 'Pedido do usuário: ' + batch.request + '\n\n' : '') + 'Sua tarefa: ' + task.title + '\n' + (task.description || '') +
+            (before.length ? '\n\nTrabalho já feito pela equipe (use como base, sem repetir):\n' + before.join('\n\n').slice(-20000) : ''), 40000, !/designer|modeler|animator|tester|supervisor/.test(a.agent_type));
+        if (activity) {
+          var read = Array.from(JSON.stringify(input.content).matchAll(/=== Arquivo: (.*?) ===/g), function (m) { return m[1]; });
+          activity(read.length ? 'Leu ' + read.length + ' arquivo(s):\n' + read.join('\n') : 'Nenhum arquivo para ler.');
+        }
+        var out = await Promise.race([stopped, askSearching(pid, a, [head, input])]);
         wait.remove();
         var changes = [];
         changes.undo = batch ? batch.undo || task.batch : taskId;
+        changes.log = activity;
         var result = await applyFiles(pid, a, out, changes);
         outputs.push('— ' + a.name + ' —\n' + result.text);
-        d = db(); post(d, pid, a.id, '✅ ' + task.title + '\n\n' + result.text); save(d); refresh(pid);
+        d = db(); post(d, pid, a.id, '✅ ' + task.title + '\n\n' + result.text); if (activity) d.messages[d.messages.length - 1].activity = activity.id; save(d); refresh(pid);
+        if (activity) activity.end('concluída');
         if (a.agent_type === 'designer') await addTextures(pid, a, out, changes);
         if (a.agent_type === 'sound') await addSounds(pid, a, out, changes);
         await addPrints(pid, a, out, changes);
@@ -1016,6 +1098,7 @@
     } catch (e) {
       if (wait) wait.remove();
       ids.forEach(function (i) { delete working[i]; });
+      if (activity) { activity(job.cancelled ? 'Cancelada.' : 'Erro: ' + e.message); activity.end(job.cancelled ? 'cancelada' : 'falhou'); }
       if (job.cancelled) return;
       setTask(taskId, { status: 'failed' });
       var tries = (task.tries || 0) + 1;

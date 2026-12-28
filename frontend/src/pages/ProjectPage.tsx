@@ -423,6 +423,9 @@ function ChatTab({
                   <Download className="w-4 h-4" /> {msg.label || 'Baixar relatório'}
                 </button>
               )}
+              {msg.activity && (
+                <button onClick={() => (window as any).__activity(projectId, msg.activity)} className="btn-ghost text-sm mt-2">Ver atividade</button>
+              )}
               {msg.retry && (
                 <button onClick={() => (window as any).__retry(projectId, msg.retry)} className="btn-secondary mt-2">Tentar de novo</button>
               )}
@@ -568,6 +571,7 @@ function TasksTab({
     <div className="space-y-6">
       <div className="flex items-center justify-between gap-2">
         <h2 className="text-xl font-bold text-white">Tarefas</h2>
+        <button onClick={() => (window as any).__activity(projectId)} className="btn-ghost ml-auto">Atividade</button>
         <button onClick={() => setAdding(!adding)} className="btn-secondary">{adding ? 'Fechar' : 'Nova tarefa'}</button>
       </div>
 

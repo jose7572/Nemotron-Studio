@@ -255,6 +255,16 @@ with sync_playwright() as p:
     page.wait_for_function("!JSON.parse(localStorage['nemotron-local-db']).tasks.some(t => t.title === 'Falha')")
     step('tentar de novo')
 
+    page.get_by_role('button', name='Tarefas', exact=True).click()
+    page.get_by_role('button', name='Atividade', exact=True).click()
+    page.get_by_role('button', name='Programador 1: Pacote').click()
+    page.get_by_text('Pedido enviado à NVIDIA').first.wait_for()
+    page.get_by_text('+ say NOVO').wait_for()
+    shot('8-atividade')
+    page.get_by_role('button', name='Fechar').click()
+    page.get_by_role('button', name='Chat', exact=True).click()
+    step('ver atividade')
+
     page.evaluate("history.pushState({}, '', '/settings'); dispatchEvent(new PopStateEvent('popstate'))")
     page.get_by_text('Fazer backup').wait_for()
     shot('7-ajustes')
