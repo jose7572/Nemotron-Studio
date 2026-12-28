@@ -256,6 +256,8 @@ with sync_playwright() as p:
     page.evaluate("history.pushState({}, '', '/settings'); dispatchEvent(new PopStateEvent('popstate'))")
     page.get_by_text('Fazer backup').wait_for()
     shot('7-ajustes')
+    page.wait_for_function("!document.querySelector('#progresso')?.children.length")
+    page.wait_for_timeout(3000)
     before = db()
     with page.expect_download() as got:
         page.get_by_text('Fazer backup').click()
