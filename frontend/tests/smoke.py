@@ -59,7 +59,7 @@ def route(r):
             return r.fulfill(status=204, headers=CORS)
         if 'integrate' in url and state['down'] and 'Sua tarefa: Travada' in r.request.post_data:
             return r.fulfill(status=503, headers=CORS, body='{}')
-        elif 'integrate' in url and 'Sua tarefa: Reserva' in r.request.post_data and 'nemotron-3.5' in r.request.post_data_json['model']:
+        elif 'integrate' in url and 'Sua tarefa: Reserva' in r.request.post_data and 'super-vl' in r.request.post_data_json['model']:
             return r.fulfill(status=503, headers=CORS, body='{}')
         elif 'integrate' in url and state['bad'] and 'Sua tarefa: Falha' in r.request.post_data:
             state['bad'] -= 1
