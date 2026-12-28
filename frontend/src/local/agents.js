@@ -2,7 +2,7 @@
 (function () {
   var KEY = 'nemotron-nvidia-key', DB = 'nemotron-local-db';
   var URL_ = 'https://integrate.api.nvidia.com/v1/chat/completions', MODEL = 'nvidia/nemotron-3.5-super-vl-120b-a12b';
-  var BACKUP = 'nvidia/nemotron-3-super-120b-a12b'; // reserva: só texto
+  var BACKUP = 'nvidia/nemotron-3.5-lightning-30b-a3b'; // reserva: só texto
   var ROLES = { director: 'Diretor', designer: 'Designer', modeler: 'Modelador', programmer: 'Programador', organizer: 'Organizador', sound: 'Sound-Maker', animator: 'Animador', tester: 'Testador', supervisor: 'Supervisor' };
   var MAX = { supervisor: 2 };
   var db = function () { return JSON.parse(localStorage.getItem(DB)); };
@@ -49,7 +49,7 @@
         var job = messages[0].job;
         if (res.status !== 429) model = model === MODEL ? BACKUP : MODEL; // servidor falhou: alterna com o reserva
         var delay = res.status !== 429 && attempt === 1 ? 3000 : Math.min(15000 * attempt, 60000);
-        var next = model === BACKUP ? ' com o modelo reserva (Nemotron 3 Super)' : '';
+        var next = model === BACKUP ? ' com o modelo reserva (Nemotron 3.5 Lightning)' : '';
         if (job && job.log) job.log('NVIDIA respondeu erro ' + res.status + '. Nova tentativa' + next + ' em ' + delay / 1000 + ' s.');
         if (job && job.notify) job.notify('NVIDIA instável, tentando de novo' + next + ' em ' + delay / 1000 + ' s (' + attempt + ')');
         await sleep(delay); continue;

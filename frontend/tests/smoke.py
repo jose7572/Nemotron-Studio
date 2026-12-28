@@ -263,7 +263,7 @@ with sync_playwright() as p:
     page.keyboard.press('Enter')
     page.get_by_role('button', name='Automático').click()
     page.wait_for_function("!JSON.parse(localStorage['nemotron-local-db']).tasks.some(t => t.title === 'Reserva')", timeout=60000)
-    assert any('Sua tarefa: Reserva' in x and 'nemotron-3-super' in x for x in state['posts'])
+    assert any('Sua tarefa: Reserva' in x and 'nemotron-3.5-lightning' in x for x in state['posts'])
     step('modelo reserva')
 
     page.get_by_role('button', name='Tarefas', exact=True).click()

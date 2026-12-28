@@ -13,7 +13,7 @@ App Android em que uma equipe de agentes de IA (NVIDIA Nemotron) trabalha nos ar
 - Controle pelo Telegram, por texto ou áudio
 - Desfazer, backup e verificação de addons do Minecraft
 
-Se o modelo principal (Nemotron 3.5 Super VL) falhar, o app tenta o reserva (Nemotron 3 Super), que não enxerga imagens.
+Se o modelo principal (Nemotron 3.5 Super VL) falhar, o app tenta o reserva (Nemotron 3.5 Lightning), que não enxerga imagens.
 
 ## Como começar
 

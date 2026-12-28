@@ -2,7 +2,7 @@
 
 ## 2.1.0
 
-- Modelo reserva: quando a NVIDIA falha no Nemotron 3.5 Super VL, o app tenta o Nemotron 3 Super (só texto)
+- Modelo reserva: quando a NVIDIA falha no Nemotron 3.5 Super VL, o app tenta o Nemotron 3.5 Lightning (só texto)
 
 ## 2.0.1
 
